@@ -6,7 +6,7 @@ import { LEVELS, levelOf, levelById, isShown } from './levels.js';
 import * as K from './constraints.js';
 import { shapeGeo } from './shopping.js';
 import { esc, toast } from './ui.js';
-import { setTool, duplicateSelected, deleteSelected, zoomFit, roofOf } from './editor.js';
+import { setTool, duplicateSelected, deleteSelected, zoomFit, roofOf, groupSelected, ungroupSelected } from './editor.js';
 
 let el, actions = {};
 
@@ -43,7 +43,7 @@ const matOptions = cur => {
 export function render() {
   if (!el) return;
   const s = store.selected();
-  el.innerHTML = s ? shapePanel(s) : projectPanel();
+  el.innerHTML = s ? shapePanel(s) : store.selIds.length > 1 ? multiPanel(store.selection()) : projectPanel();
   updateLive();
 }
 
@@ -82,6 +82,7 @@ function shapePanel(s) {
   const m = store.mat(s.layers?.[0]?.materialId);
   const closed = G.isClosed(s);
   let h = `<div class="props-head"><span class="sw big"></span><div><small>${TYPE(s)}</small>${inp('name', s.name || '', `placeholder="${esc(m?.name || 'Name')}"`)}</div></div>`;
+  if (s.group) h += `<div class="group-note">▣ Teil von <b>${esc(store.project.groups[s.group]?.name || 'Gruppe')}</b> – Einzelbearbeitung. Verschieben bewegt die ganze Gruppe. <button class="btn sm ghost" data-act="gsel">Ganze Gruppe wählen</button></div>`;
   const lv = levelById(levelOf(s));
   h += `<section><div class="kv"><label>Ebene</label><select data-k="level">${LEVELS.map((l, i) => `<option value="${l.id}"${l.id === lv.id ? ' selected' : ''}>${i + 1}. ${esc(l.name)}</option>`).join('')}</select></div>`
     + (!lv.shop && s.type !== 'dim' ? `<p class="muted tiny level-note">Bestand – wird nicht in die Einkaufsliste übernommen.</p>` : '') + `</section>`;
@@ -171,24 +172,51 @@ function shapePanel(s) {
   return h;
 }
 
-function constraintsHTML(s) {
-  const cs = (store.project.constraints || []).filter(c => c.a.id === s.id || c.b.id === s.id);
+function constraintsHTML(s, idSet = new Set([s.id])) {
+  const cs = (store.project.constraints || []).filter(c => idSet.has(c.a.id) || idSet.has(c.b.id));
   let h = `<section><h5>Abstände &amp; Bindungen</h5>`;
   if (cs.length) {
     h += `<div class="cons">`;
     for (const c of cs) {
-      const dep = c.a.id === s.id;
+      const dep = idSet.has(c.a.id);
       const bad = K.conflicts.has(c.id);
       h += `<div class="con${bad ? ' bad' : ''}"><div class="con-txt">${dep
-        ? `<b>${esc(K.refLabel(c.a, false))}</b> → ${esc(K.refLabel(c.b))}`
+        ? `<b>${esc(K.refLabel(c.a, idSet.size > 1))}</b> → ${esc(K.refLabel(c.b))}${c.align === 'on' ? ' <span class="tag">aufeinander</span>' : c.align === 'par' ? ' <span class="tag">parallel</span>' : ''}${c.mode === 'point' ? ' <span class="tag">nur Punkt/Kante</span>' : ''}`
         : `<span class="muted">Bezug für</span> ${esc(K.refLabel(c.a))} <span class="muted">(${esc(K.refLabel(c.b, false))})</span>`}
         ${bad ? '<small class="warn">Kann nicht eingehalten werden – das abhängige Objekt ist fixiert.</small>' : ''}</div>
-        <div class="unit-in">${numInp(`con.${c.id}`, c.dist)}<span>m</span></div>
+        ${c.align === 'on' ? '<span class="muted tiny">0 m</span>' : `<div class="unit-in">${numInp(`con.${c.id}`, c.dist)}<span>m</span></div>`}
         <button class="icon-btn danger" data-act="cdel" data-id="${c.id}" title="Bindung lösen">✕</button></div>`;
     }
     h += `</div>`;
   } else h += `<p class="muted tiny">Keine Bindungen. Lege fest, wie weit ein Punkt, die Mitte oder eine Kante von einem anderen Objekt, der Grundstücksgrenze oder einer Material-Fläche entfernt sein soll.</p>`;
   h += `<button class="btn sm ghost" data-act="dist">+ Abstand festlegen (A)</button></section>`;
+  return h;
+}
+
+function multiPanel(list) {
+  const gids = new Set(list.map(s => s.group));
+  const gid = gids.size === 1 && !gids.has(undefined) ? [...gids][0] : null;
+  const grp = gid ? store.project.groups[gid] : null;
+  const anyGroup = list.some(s => s.group);
+  const area = list.filter(G.isClosed).reduce((a, s) => a + G.shapeArea(s), 0);
+  const levels = new Set(list.map(levelOf));
+  const mats = new Set(list.filter(s => s.type !== 'dim').map(s => s.layers?.[0]?.materialId));
+  let h = `<div class="props-head"><span class="logo-sw grp">▣</span><div><small>${grp ? 'Gruppe' : 'Mehrfachauswahl'} · ${list.length} Objekte</small>${grp ? inp('gname', grp.name || '', 'placeholder="Gruppenname"') : `<b>${list.length} Objekte ausgewählt</b>`}</div></div>`;
+  h += `<section><div class="kv"><label>Fläche gesamt</label><b>${G.fmt(area)} m²</b>
+    <label>Ebene</label><select data-k="glevel">${levels.size > 1 ? '<option value="">– gemischt –</option>' : ''}${LEVELS.map((l, i) => `<option value="${l.id}"${levels.size === 1 && levels.has(l.id) ? ' selected' : ''}>${i + 1}. ${esc(l.name)}</option>`).join('')}</select>
+    <label>Material</label><select data-k="gmat">${mats.size !== 1 ? '<option value="">– gemischt –</option>' : ''}${matOptions(mats.size === 1 ? [...mats][0] : '')}</select>
+  </div><p class="muted tiny">Ebene und Material (oberste Schicht) gelten für alle ausgewählten Objekte.</p>
+  <div class="rot"><label>Drehen um</label><div class="unit-in">${numInp('grot', 0, 1, 'id="grotVal"')}<span>°</span></div><button class="btn sm" data-act="grot">Drehen</button><button class="btn sm ghost" data-act="grot90">↺ 90°</button></div></section>`;
+  h += `<section><h5>Objekte</h5><ul class="members">${list.map(s => {
+    const m = store.mat(s.layers?.[0]?.materialId);
+    return `<li data-act="member" data-id="${s.id}" title="Einzeln bearbeiten"><span class="sw" style="background:${esc(s.color || m?.color || '#999')}"></span>${esc(s.name || m?.name || 'Objekt')}<small>${G.isClosed(s) ? G.fmt(G.shapeArea(s), 1) + ' m²' : G.fmt(G.shapeLength(s), 1) + ' m'}</small><span class="edit">✎</span></li>`;
+  }).join('')}</ul><p class="muted tiny">${grp ? 'Die Gruppe verhält sich wie ein einzelnes Objekt. Klick auf ein Objekt = einzeln bearbeiten (Material, Punkte).' : 'Mit Strg+Klick weitere Objekte hinzufügen oder entfernen.'}</p></section>`;
+  h += constraintsHTML(list[0], new Set(list.map(s => s.id)));
+  h += `<div class="btnrow">
+    ${grp ? '' : '<button class="btn sm primary" data-act="group" title="Strg+G">Gruppieren</button>'}
+    ${anyGroup ? '<button class="btn sm" data-act="ungroup" title="Strg+Umschalt+G">Gruppierung aufheben</button>' : ''}
+    <button class="btn sm" data-act="dup" title="Strg+D">Duplizieren</button>
+    <button class="btn sm danger" data-act="del" title="Entf">Löschen</button></div>`;
   return h;
 }
 
@@ -265,6 +293,21 @@ function onChange(e, live = false) {
       store.changed();
       return;
     }
+    if (k === 'gname' || k === 'glevel' || k === 'gmat' || k.startsWith('con.')) {
+      const list = store.selection();
+      if (!list.length) return;
+      if (k === 'grot') return;
+      store.checkpoint();
+      if (k === 'gname') { const g = list[0].group; if (g) p.groups[g] = { ...(p.groups[g] || {}), name: val.trim() || 'Gruppe' }; }
+      else if (k === 'glevel' && val) { list.forEach(x => { x.level = val; }); p.settings.levelHidden[val] = false; store.emit('settings'); }
+      else if (k === 'gmat' && val) {
+        const m = store.mat(val);
+        list.filter(x => x.type !== 'dim').forEach(x => { if (x.layers.length) x.layers[0] = { materialId: m.id, thickness: m.thickness || x.layers[0].thickness }; else x.layers.push({ materialId: m.id, thickness: m.thickness }); });
+      } else if (k.startsWith('con.')) { const c = (p.constraints || []).find(x => x.id === k.slice(4)); if (c) c.dist = num(); }
+      store.changed();
+      render();
+      return;
+    }
     const s = store.selected();
     if (!s) return;
     if (!live) store.checkpoint();
@@ -273,7 +316,6 @@ function onChange(e, live = false) {
       case 'name': s.name = val.trim(); break;
       case 'level': s.level = val; p.settings.levelHidden[val] = false; store.emit('settings'); break;
       case 'roof': s.roof = val; break;
-      case 'con': { const c = (p.constraints || []).find(x => x.id === b); if (c) c.dist = num(); break; }
       case 'color': s.color = val; break;
       case 'opacity': s.opacity = +val; break;
       case 'smooth': s.smooth = val; if (val) s.rect = false; break;
@@ -320,6 +362,18 @@ function onClick(e) {
     case 'bgload': actions.importPlan?.(); return;
     case 'bgdel': store.checkpoint(); p.background = null; commit(); return;
     case 'dist': setTool('dist'); return;
+    case 'group': groupSelected(); return;
+    case 'ungroup': ungroupSelected(); return;
+    case 'gsel': store.setSel(store.selectedId); store.emit('selection'); return;
+    case 'member': store.selectOnly(b.dataset.id); return;
+    case 'grot': case 'grot90': {
+      const list = [...new Set(store.selIds.flatMap(id => store.groupIds(id)))].map(id => store.byId(id));
+      const deg = act === 'grot90' ? 90 : G.parseNum(el.querySelector('#grotVal')?.value);
+      if (!isFinite(deg) || !deg || !list.length) return;
+      const bb = list.map(G.shapeBBox).reduce((a, c) => ({ minX: Math.min(a.minX, c.minX), minY: Math.min(a.minY, c.minY), maxX: Math.max(a.maxX, c.maxX), maxY: Math.max(a.maxY, c.maxY) }));
+      const ctr = { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 };
+      store.checkpoint(); list.forEach(x => G.rotateShape(x, deg, ctr)); commit(); return;
+    }
     case 'cdel': store.checkpoint(); p.constraints = (p.constraints || []).filter(c => c.id !== b.dataset.id); commit(); toast('Bindung gelöst'); return;
   }
   if (!s) return;

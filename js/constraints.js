@@ -265,41 +265,195 @@ export function dropEdge(s, e) {
 }
 
 // ---------- Bindungen ----------
+// c.align: 'on' (Kanten aufeinander), 'par' (Kanten parallel im Abstand) – sonst einfacher Abstand
+// c.mode:  'point' = nur den Punkt bzw. die Kante bewegen (Form wird angepasst) – sonst das ganze Objekt bzw. die Gruppe
 export const conflicts = new Set();
 
+/** Alle Formen, die sich gemeinsam bewegen (Gruppe oder Einzelform) */
+export function bodyOf(id) {
+  const s = store.byId(id);
+  if (!s) return [];
+  return s.group ? store.project.shapes.filter(x => x.group === s.group) : [s];
+}
+const bodyKey = s => (s.group ? 'g:' + s.group : s.id);
+export const sameBody = (id1, id2) => { const a = store.byId(id1), b = store.byId(id2); return !!a && !!b && bodyKey(a) === bodyKey(b); };
+
 export function dependsOn(fromId, toId, seen = new Set()) {
-  if (fromId === toId) return true;
-  if (seen.has(fromId)) return false;
-  seen.add(fromId);
-  return (store.project.constraints || []).some(c => c.a.id === fromId && c.b.id && dependsOn(c.b.id, toId, seen));
+  if (sameBody(fromId, toId)) return true;
+  const key = bodyKey(store.byId(fromId) || { id: fromId });
+  if (seen.has(key)) return false;
+  seen.add(key);
+  const ids = new Set(bodyOf(fromId).map(s => s.id));
+  return (store.project.constraints || []).some(c => ids.has(c.a.id) && c.b.id && dependsOn(c.b.id, toId, seen));
 }
 
-export function addConstraint(a, b, dist) {
-  const c = { id: uid(), a, b, dist, side: 0 };
+/** Geometrie für Kanten-Ausrichtung: Endpunkte von A, Fußpunkte auf der Geraden B */
+export function alignGeom(c) {
+  const A = refGeom(c.a);
+  if (!A?.a) return null;
+  const mid = { x: (A.a.x + A.b.x) / 2, y: (A.a.y + A.b.y) / 2 };
+  const B = c.b.kind === 'mat' ? nearestMat(c.b.mat, mid, c.a.id) : refGeom(c.b);
+  if (!B?.a) return null;
+  const n = unitNormal(B.a, B.b);
+  const s1 = dot(n, sub(A.a, B.a)), s2 = dot(n, sub(A.b, B.a));
+  return { a1: A.a, a2: A.b, f1: add(A.a, n, -s1), f2: add(A.b, n, -s2), n, s1, s2, B };
+}
+
+/** Abweichungen einer Bindung vom Sollwert (0 = erfüllt) */
+export function residuals(c) {
+  if (c.align === 'on' || c.align === 'par') {
+    const g = alignGeom(c);
+    if (!g) return null;
+    const side = c.side || 1, D = c.align === 'on' ? 0 : c.dist;
+    return c.align === 'on' ? [g.s1, g.s2] : [side * g.s1 - D, side * g.s2 - D];
+  }
   const m = measure(c);
-  if (!m) return null;
-  c.side = m.side;
+  return m ? [m.cur - c.dist] : null;
+}
+
+export function addConstraint(a, b, dist, { align = null, mode = null } = {}) {
+  const c = { id: uid(), a, b, dist: align === 'on' ? 0 : dist, side: 0 };
+  if (align) c.align = align;
+  if (mode) c.mode = mode;
+  if (align) {
+    const g = alignGeom(c);
+    if (!g) return null;
+    c.side = Math.sign(g.s1 + g.s2) || 1;
+  } else {
+    const m = measure(c);
+    if (!m) return null;
+    c.side = m.side;
+  }
   (store.project.constraints ||= []).push(c);
   return c;
 }
 
-/** Alle Bindungen erfüllen: abhängige Objekte verschieben (mehrere Durchläufe für Ketten) */
+// --- Geometrie-Hilfen für den Löser (ohne Rundung) ---
+const getGeo = s => s.type === 'poly' ? s.points.map(p => ({ ...p })) : s.type === 'circle' ? { cx: s.cx, cy: s.cy } : { a: { ...s.a }, b: { ...s.b } };
+function setGeo(s, g) {
+  if (s.type === 'poly') s.points = g.map(p => ({ ...p }));
+  else if (s.type === 'circle') { s.cx = g.cx; s.cy = g.cy; }
+  else { s.a = { ...g.a }; s.b = { ...g.b }; }
+}
+function xform(s, [dx, dy, th = 0], c) {
+  const cos = Math.cos(th), sin = Math.sin(th);
+  const f = p => ({ x: c.x + (p.x - c.x) * cos - (p.y - c.y) * sin + dx, y: c.y + (p.x - c.x) * sin + (p.y - c.y) * cos + dy });
+  if (s.type === 'poly') s.points = s.points.map(f);
+  else if (s.type === 'circle') { const q = f({ x: s.cx, y: s.cy }); s.cx = q.x; s.cy = q.y; }
+  else { s.a = f(s.a); s.b = f(s.b); }
+}
+const norm2 = r => r.reduce((a, v) => a + v * v, 0);
+
+function solveLinear(A, b) {
+  const n = b.length, M = A.map((row, i) => [...row, b[i]]);
+  for (let i = 0; i < n; i++) {
+    let p = i;
+    for (let k = i + 1; k < n; k++) if (Math.abs(M[k][i]) > Math.abs(M[p][i])) p = k;
+    [M[i], M[p]] = [M[p], M[i]];
+    if (Math.abs(M[i][i]) < 1e-18) return null;
+    for (let k = i + 1; k < n; k++) { const f = M[k][i] / M[i][i]; for (let j = i; j <= n; j++) M[k][j] -= f * M[i][j]; }
+  }
+  const x = new Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) { let v = M[i][n]; for (let j = i + 1; j < n; j++) v -= M[i][j] * x[j]; x[i] = v / M[i][i]; }
+  return x;
+}
+
+/** Levenberg-Marquardt: minimiert |f(x)|² */
+function lm(f, x0) {
+  let x = x0.slice(), r = f(x), e = norm2(r), lam = 1e-3;
+  const n = x.length;
+  for (let it = 0; it < 60 && e > 1e-16; it++) {
+    const J = [];
+    for (let j = 0; j < n; j++) {
+      const h = 1e-7, xp = x.slice(); xp[j] += h;
+      const rp = f(xp); J.push(rp.map((v, i) => (v - r[i]) / h));
+    }
+    const A = [], g = [];
+    for (let i = 0; i < n; i++) {
+      A.push([]); g.push(J[i].reduce((a, v, k) => a + v * r[k], 0));
+      for (let j = 0; j < n; j++) A[i].push(J[i].reduce((a, v, k) => a + v * J[j][k], 0));
+    }
+    let ok = false;
+    for (let k = 0; k < 10; k++) {
+      const M = A.map((row, i) => row.map((v, j) => (i === j ? v * (1 + lam) + 1e-12 : v)));
+      const d = solveLinear(M, g.map(v => -v));
+      if (!d) { lam *= 10; continue; }
+      const xn = x.map((v, i) => v + d[i]), rn = f(xn), en = norm2(rn);
+      if (en < e) { x = xn; r = rn; e = en; lam = Math.max(lam / 10, 1e-12); ok = true; break; }
+      lam *= 10;
+    }
+    if (!ok) break;
+  }
+  f(x);
+  return { x, e };
+}
+
+/** Alle Bindungen eines Körpers gemeinsam erfüllen: erst nur verschieben, bei Bedarf zusätzlich drehen */
+function solveBody(cs) {
+  const shapes = bodyOf(cs[0].a.id);
+  const res = () => cs.flatMap(c => residuals(c) || []);
+  const r0 = res();
+  if (norm2(r0) < 1e-12) { cs.forEach(c => conflicts.delete(c.id)); return false; }
+  if (!shapes.every(canTranslate)) { cs.forEach(c => conflicts.add(c.id)); return false; }
+  const base = shapes.map(getGeo);
+  const bb = shapes.map(G.shapeBBox).reduce((a, b) => ({ minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) }));
+  const ctr = { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 };
+  const apply = x => shapes.forEach((s, i) => { setGeo(s, base[i]); xform(s, x, ctr); });
+  const at = x => { apply(x); return res(); };
+  let x;
+  if (r0.length === 1 && !cs[0].align) {
+    // ein einzelner Abstand: exakt und ohne Drehung
+    const m = measure(cs[0]), mv = m.move(cs[0].dist);
+    x = [mv.x, mv.y, 0]; apply(x);
+  } else {
+    const t = lm(v => at([v[0], v[1], 0]), [0, 0]);
+    x = [t.x[0], t.x[1], 0];
+    if (t.e > 1e-10) { const t3 = lm(at, x); x = t3.e < t.e ? t3.x : x; apply(x); }
+  }
+  shapes.forEach(s => G.translateShape(s, 0, 0)); // runden
+  for (const c of cs) { const r = residuals(c); if (r && norm2(r) > 1e-6) conflicts.add(c.id); else conflicts.delete(c.id); }
+  return Math.hypot(x[0], x[1]) > 1e-7 || Math.abs(x[2] || 0) > 1e-9;
+}
+
+/** Nur den Punkt bzw. die Kante bewegen (Form wird angepasst) */
+function solvePoint(c) {
+  const s = store.byId(c.a.id);
+  if (!s || s.type !== 'poly') return false;
+  const r = residuals(c);
+  if (!r || norm2(r) < 1e-12) { conflicts.delete(c.id); return false; }
+  const prev = s.points.map(p => ({ ...p }));
+  const n = s.points.length;
+  const idxs = c.a.kind === 'vertex' ? [c.a.idx] : [c.a.idx, (c.a.idx + 1) % n];
+  if (idxs.some(i => isLocked(s, 'pts', i)) || s.locked) { conflicts.add(c.id); return false; }
+  if (c.align) {
+    const g = alignGeom(c), D = c.align === 'on' ? 0 : c.dist * (c.side || 1);
+    s.points[idxs[0]] = G.rp(add(s.points[idxs[0]], g.n, D - g.s1));
+    s.points[idxs[1]] = G.rp(add(s.points[idxs[1]], g.n, D - g.s2));
+  } else {
+    const mv = measure(c).move(c.dist);
+    for (const i of idxs) s.points[i] = G.rp(add(s.points[i], mv));
+  }
+  s.rect = false;
+  if (lockViolation(s)) { s.points = prev; conflicts.add(c.id); return false; }
+  conflicts.delete(c.id);
+  return true;
+}
+
+/** Alle Bindungen erfüllen (mehrere Durchläufe für Ketten) */
 export function solveConstraints() {
   const p = store.project;
   if (!p.constraints?.length) { conflicts.clear(); return; }
   p.constraints = p.constraints.filter(c => store.byId(c.a.id) && (c.b.kind === 'mat' || store.byId(c.b.id)));
   conflicts.clear();
-  for (let pass = 0; pass < 8; pass++) {
+  for (let pass = 0; pass < 10; pass++) {
     let moved = false;
+    const bodies = new Map();
     for (const c of p.constraints) {
-      const s = store.byId(c.a.id), m = measure(c);
-      if (!m) continue;
-      const mv = m.move(c.dist);
-      if (Math.hypot(mv.x, mv.y) < 1e-6) { conflicts.delete(c.id); continue; }
-      if (!canTranslate(s)) { conflicts.add(c.id); continue; }
-      G.translateShape(s, mv.x, mv.y);
-      moved = true;
+      if (c.mode === 'point') { if (solvePoint(c)) moved = true; continue; }
+      const k = bodyKey(store.byId(c.a.id));
+      (bodies.get(k) || bodies.set(k, []).get(k)).push(c);
     }
+    for (const cs of bodies.values()) if (solveBody(cs)) moved = true;
     if (!moved) break;
   }
 }
@@ -333,4 +487,18 @@ export function featureAt(p, tol, shapes) {
     }
   }
   return best;
+}
+
+/** Nach dem Ausrichten zweier Kanten: liegt Kante A neben Kante B (ohne Überdeckung), entlang der Linie zur Mitte von B schieben */
+export function slideToOverlap(c) {
+  if (!c.align || c.b.kind === 'mat') return;
+  const g = alignGeom(c);
+  if (!g) return;
+  const L = G.dist(g.B.a, g.B.b), dir = { x: (g.B.b.x - g.B.a.x) / L, y: (g.B.b.y - g.B.a.y) / L };
+  const t1 = dot(dir, sub(g.a1, g.B.a)), t2 = dot(dir, sub(g.a2, g.B.a));
+  if (Math.max(t1, t2) > 1e-6 && Math.min(t1, t2) < L - 1e-6) return; // überdecken sich bereits
+  const shapes = c.mode === 'point' ? [] : bodyOf(c.a.id);
+  if (!shapes.length || !shapes.every(canTranslate)) return;
+  const k = L / 2 - (t1 + t2) / 2;
+  shapes.forEach(s => G.translateShape(s, dir.x * k, dir.y * k));
 }

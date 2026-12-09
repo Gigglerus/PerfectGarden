@@ -16,6 +16,7 @@ export function newProject() {
     materials: defaultMaterials(),
     shapes: [],
     constraints: [],
+    groups: {},
     background: null,
     settings: { ...DEFAULT_SETTINGS },
     view: { ox: 80, oy: 500, s: 30 },
@@ -42,6 +43,7 @@ export function migrate(p) {
     return o;
   });
   out.constraints = Array.isArray(p.constraints) ? p.constraints : [];
+  out.groups = p.groups && typeof p.groups === 'object' ? p.groups : {};
   out.settings.levelHidden = { ...(out.settings.levelHidden || {}) };
   out.settings.levelLocked = { ...(out.settings.levelLocked || {}) };
   if (!LEVEL_IDS.includes(out.settings.activeLevel)) out.settings.activeLevel = 'belaege';
@@ -50,7 +52,8 @@ export function migrate(p) {
 
 export const store = {
   project: newProject(),
-  selectedId: null,
+  selectedId: null,   // Hauptauswahl
+  selIds: [],         // alle ausgewählten Formen (Gruppe oder Mehrfachauswahl)
   activeMaterial: 'rasen',
   undoStack: [],
   redoStack: [],
@@ -70,7 +73,8 @@ export const store = {
     o.settings = this.project.settings;
     if (o.background) o.background.src = this.lastBgSrc;
     this.project = o;
-    if (!this.byId(this.selectedId)) this.selectedId = null;
+    this.selIds = this.selIds.filter(id => this.byId(id));
+    if (!this.byId(this.selectedId)) this.selectedId = this.selIds[0] || null;
     this.hooks.solve?.();
     this.emit('materials');
     this.emit('change');
@@ -106,12 +110,37 @@ export const store = {
     }
     this.emit('change');
   },
+  /** Auswahl setzen ohne Ereignis; eine gruppierte Form wählt ihre ganze Gruppe */
+  setSel(id, only = false) {
+    this.selectedId = id || null;
+    this.selIds = !id ? [] : only ? [id] : this.groupIds(id);
+  },
   select(id) {
-    if (this.selectedId === id) return;
-    this.selectedId = id;
+    const ids = id ? this.groupIds(id) : [];
+    if (this.selectedId === id && ids.length === this.selIds.length && ids.every(x => this.selIds.includes(x))) return;
+    this.setSel(id);
     this.emit('selection');
   },
-  selected() { return this.byId(this.selectedId); },
+  /** Nur diese Form wählen, auch wenn sie zu einer Gruppe gehört (Einzelbearbeitung) */
+  selectOnly(id) { this.setSel(id, true); this.emit('selection'); },
+  /** Strg+Klick: Form (bzw. ihre Gruppe) zur Auswahl hinzufügen oder entfernen */
+  toggleSelect(id) {
+    const ids = this.groupIds(id);
+    if (ids.every(x => this.selIds.includes(x))) this.selIds = this.selIds.filter(x => !ids.includes(x));
+    else this.selIds = [...this.selIds, ...ids.filter(x => !this.selIds.includes(x))];
+    this.selectedId = this.selIds.includes(id) ? id : this.selIds[this.selIds.length - 1] || null;
+    this.emit('selection');
+  },
+  groupIds(id) {
+    const s = this.byId(id);
+    if (!s) return [];
+    return s.group ? this.project.shapes.filter(x => x.group === s.group).map(x => x.id) : [id];
+  },
+  isSel(id) { return this.selIds.includes(id); },
+  /** alle ausgewählten Formen */
+  selection() { return this.selIds.map(id => this.byId(id)).filter(Boolean); },
+  /** genau eine ausgewählte Form (sonst null) – für Einzelbearbeitung */
+  selected() { return this.selIds.length === 1 ? this.byId(this.selIds[0]) : null; },
   byId(id) { return id ? this.project.shapes.find(s => s.id === id) || null : null; },
   mat(id) { return this.project.materials.find(m => m.id === id) || null; },
 
@@ -119,7 +148,7 @@ export const store = {
     this.project = migrate(p);
     this.lastBgSrc = this.project.background?.src || null;
     this.undoStack = []; this.redoStack = [];
-    this.selectedId = null;
+    this.setSel(null);
     if (!this.mat(this.activeMaterial)) this.activeMaterial = this.project.materials[0]?.id;
     this.emit('materials');
     this.emit('change');

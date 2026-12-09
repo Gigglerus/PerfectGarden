@@ -99,9 +99,10 @@ function objRow(s) {
     const m = store.mat(s.layers?.[0]?.materialId);
     const meas = s.type === 'dim' ? `${G.fmt(G.shapeLength(s))} m` : G.isClosed(s) ? `${G.fmt(G.shapeArea(s), 1)} m²` : `${G.fmt(G.shapeLength(s), 1)} m`;
     const name = s.name || (s.type === 'dim' ? 'Bemaßung' : m?.name || 'Objekt');
-    return `<li class="${s.id === store.selectedId ? 'sel' : ''}${s.hidden ? ' hid' : ''}" data-id="${s.id}">
+    const g = s.group ? store.project.groups[s.group] : null;
+    return `<li class="${store.isSel(s.id) ? 'sel' : ''}${s.hidden ? ' hid' : ''}" data-id="${s.id}">
       <span class="sw" style="background:${esc(s.type === 'dim' ? '#37474f' : s.color || m?.color || '#999')}"></span>
-      <span class="nm">${esc(name)}</span><span class="ms">${meas}</span>
+      <span class="nm">${esc(name)}${g ? `<span class="gbadge" title="Gruppe: ${esc(g.name || '')}">▣ ${esc(g.name || '')}</span>` : ''}</span><span class="ms">${meas}</span>
       <button class="icon-btn${s.hidden ? ' on' : ''}" data-o="vis" title="${s.hidden ? 'Einblenden' : 'Ausblenden'}">${s.hidden ? ICON.eyeOff : ICON.eye}</button>
       <button class="icon-btn${s.locked ? ' on' : ''}" data-o="lock" title="${s.locked ? 'Entsperren' : 'Sperren'}">${s.locked ? ICON.lock : ICON.unlock}</button></li>`;
   }
@@ -282,7 +283,9 @@ function help() {
       <h4>Ansicht</h4><table>
         <tr><td>Mausrad</td><td>Zoomen</td></tr><tr><td>Mittlere Maus / Leertaste + Ziehen</td><td>Verschieben</td></tr>
         <tr><td><kbd>Strg</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></td><td>Rückgängig / Wiederholen</td></tr>
-        <tr><td><kbd>Strg</kbd>+<kbd>D</kbd></td><td>Duplizieren</td></tr><tr><td><kbd>Entf</kbd></td><td>Löschen</td></tr>
+        <tr><td><kbd>Strg</kbd>+<kbd>D</kbd></td><td>Duplizieren</td></tr>
+        <tr><td><kbd>Strg</kbd>+Klick</td><td>Mehrfachauswahl</td></tr>
+        <tr><td><kbd>Strg</kbd>+<kbd>G</kbd> / <kbd>Strg</kbd>+<kbd>⇧</kbd>+<kbd>G</kbd></td><td>Gruppieren / Gruppierung aufheben</td></tr><tr><td><kbd>Entf</kbd></td><td>Löschen</td></tr>
         <tr><td>Pfeiltasten</td><td>Auswahl um Rasterweite schieben (Shift = 1/10)</td></tr></table></div>
       <div><h4>Maßeingabe (wie im CAD)</h4><table>
         <tr><td><code>4.5</code> oder <code>4,5</code></td><td>Länge in Richtung der Maus</td></tr>
@@ -326,13 +329,15 @@ function init() {
     if (!b) return;
     store.activeMaterial = b.dataset.mat;
     renderPalette();
-    const s = store.selected();
-    if (s && s.type !== 'dim' && e.detail === 2) {
+    const list = store.selection().filter(x => x.type !== 'dim');
+    if (list.length && e.detail === 2) {
       // Doppelklick: Material auf Auswahl übertragen
       store.checkpoint();
       const m = store.mat(b.dataset.mat);
-      if (s.layers.length) s.layers[0] = { materialId: m.id, thickness: m.thickness || s.layers[0].thickness };
-      else s.layers.push({ materialId: m.id, thickness: m.thickness });
+      for (const s of list) {
+        if (s.layers.length) s.layers[0] = { materialId: m.id, thickness: m.thickness || s.layers[0].thickness };
+        else s.layers.push({ materialId: m.id, thickness: m.thickness });
+      }
       store.changed(); renderProps();
       toast(`„${m.name}“ zugewiesen`);
     }
@@ -344,8 +349,7 @@ function init() {
     const o = e.target.closest('[data-lo]')?.dataset.lo;
     if (o === 'vis') {
       st.levelHidden[id] = levelVisible(id);
-      const sel = store.selected();
-      if (sel && levelOf(sel) === id && st.levelHidden[id]) store.select(null);
+      if (st.levelHidden[id] && store.selection().some(x => levelOf(x) === id)) store.select(null);
       store.emit('settings'); renderObjects(); render(); return;
     }
     if (o === 'lock') {
@@ -365,7 +369,7 @@ function init() {
     if (o === 'vis') { store.checkpoint(); s.hidden = !s.hidden; store.changed(); return; }
     if (o === 'lock') { store.checkpoint(); s.locked = !s.locked; store.changed(); renderProps(); return; }
     if (ed.tool !== 'select') setTool('select');
-    store.select(s.id);
+    if (e.ctrlKey || e.metaKey) store.toggleSelect(s.id); else store.select(s.id);
   });
   $$('[data-toggle]').forEach(b => b.addEventListener('click', () => toggleSetting(b.dataset.toggle)));
   $$('#modeSeg button').forEach(b => b.addEventListener('click', () => { store.project.settings.mode = b.dataset.mode; store.emit('settings'); render(); }));

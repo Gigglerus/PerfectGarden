@@ -109,7 +109,7 @@ function findSnap(p, exclude) {
   if (d?.c) consider(d.c, 'center', 0);
   for (const s of store.project.shapes) {
     if (!isShown(s)) continue;
-    if (exclude && exclude.id === s.id && exclude.idx == null) continue;
+    if (exclude && ((exclude.id === s.id && exclude.idx == null) || exclude.ids?.has(s.id))) continue;
     const ex = exclude && exclude.id === s.id ? exclude.idx : -1;
     if (s.type === 'poly') {
       const pts = s.points, n = pts.length;
@@ -241,7 +241,7 @@ function addShape(base, kind) {
   if (s.type === 'poly' && !s.closed && s.width == null) s.width = m.calc === 'length' ? 0.05 : 0.5;
   store.checkpoint();
   store.project.shapes.push(s);
-  store.selectedId = s.id;
+  store.setSel(s.id);
   store.changed();
   store.emit('selection');
   if (level === 'grundstueck' && G.isClosed(s)) store.emit('plot', s);
@@ -284,7 +284,7 @@ function tryConnect(pts) {
       toast('Linien verbunden und zur Fläche geschlossen');
     } else toast('Mit bestehender Linie verbunden');
     s.points = merged;
-    store.selectedId = s.id;
+    store.setSel(s.id);
     store.changed();
     store.emit('selection');
     return true;
@@ -411,7 +411,7 @@ function nearestVertex(s, p) {
 // ---------- Abstand festlegen ----------
 function distFeature(raw) {
   const d = ed.draft;
-  const shapes = orderedShapes().slice().reverse().filter(s => (d ? isShown(s) && s.id !== d.a.id : isEditable(s)));
+  const shapes = orderedShapes().slice().reverse().filter(s => (d ? isShown(s) && !K.sameBody(s.id, d.a.id) : isEditable(s)));
   return K.featureAt(raw, 12 / V().s, shapes);
 }
 
@@ -434,10 +434,13 @@ function distDown(raw) {
 async function distDialog(a, bClicked) {
   const anchor = store.byId(bClicked.id);
   const matId = anchor?.layers?.[0]?.materialId;
-  const mats = store.project.materials.filter(m => store.project.shapes.some(s => G.isClosed(s) && s.id !== a.id && s.layers?.[0]?.materialId === m.id));
+  const mats = store.project.materials.filter(m => store.project.shapes.some(s => G.isClosed(s) && !K.sameBody(s.id, a.id) && s.layers?.[0]?.materialId === m.id));
   const curOf = b => K.measure({ a, b, side: 0 })?.cur;
   const cur0 = curOf(bClicked);
   if (cur0 == null) { toast('Abstand lässt sich nicht bestimmen', 'warn'); return; }
+  const aEdge = a.kind === 'edge', partial = a.kind === 'vertex' || a.kind === 'edge';
+  const edgeCase = b => aEdge && (b.kind === 'edge' || b.kind === 'mat');
+  const grouped = !!store.byId(a.id)?.group;
   const r = await dialog({
     title: 'Abstand festlegen',
     body: `<p><b>Verschoben wird:</b> ${esc(K.refLabel(a))}</p>
@@ -446,9 +449,17 @@ async function distDialog(a, bClicked) {
         ${mats.length ? `<label class="check"><input type="radio" name="bt" value="mat"> nächste Kante einer Fläche mit Material
           <select name="mat">${mats.map(m => `<option value="${m.id}"${m.id === matId ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>` : ''}
       </div>
+      <div class="radio-list" id="alignBox" ${edgeCase(bClicked) ? '' : 'hidden'}><b>Zwei Kanten:</b>
+        <label class="check"><input type="radio" name="align" value="on" ${Math.abs(cur0) < 0.3 ? 'checked' : ''}> Kanten aufeinanderlegen (deckungsgleich auf einer Linie)</label>
+        <label class="check"><input type="radio" name="align" value="par" ${Math.abs(cur0) < 0.3 ? '' : 'checked'}> parallel ausrichten im Abstand</label>
+        <label class="check"><input type="radio" name="align" value=""> nur Abstand der Kantenmitte (ohne Ausrichten)</label>
+      </div>
       <p class="muted">Aktueller Abstand: <b id="distCur">${G.fmt(cur0)} m</b></p>
-      <label class="field"><span>Abstand (m)</span><input name="dist" value="${G.fmt(Math.max(0, cur0))}" inputmode="decimal"></label>
-      <label class="check"><input type="checkbox" name="hold" checked> Abstand dauerhaft halten – das Objekt folgt, wenn der Bezug verschoben wird</label>`,
+      <label class="field" id="distField"><span>Abstand (m)</span><input name="dist" value="${G.fmt(Math.max(0, cur0))}" inputmode="decimal"></label>
+      ${partial ? `<div class="radio-list"><b>Bewegen:</b>
+        <label class="check"><input type="radio" name="mode" value="" checked> ${grouped ? 'die ganze Gruppe' : 'das ganze Objekt'} – dreht sich bei Bedarf mit</label>
+        <label class="check"><input type="radio" name="mode" value="point"> nur ${aEdge ? 'diese Kante' : 'diesen Punkt'} – die Form wird angepasst</label></div>` : ''}
+      <label class="check"><input type="checkbox" name="hold" checked> Dauerhaft halten – folgt, wenn der Bezug verschoben wird</label>`,
     buttons: [{ label: 'Festlegen', value: true, primary: true }, { label: 'Abbrechen', value: false }],
     onOpen: dlg => {
       const upd = () => {
@@ -456,29 +467,37 @@ async function distDialog(a, bClicked) {
         const b = bt === 'mat' ? { kind: 'mat', mat: dlg.querySelector('select[name=mat]').value } : bClicked;
         const c = curOf(b);
         dlg.querySelector('#distCur').textContent = c == null ? '–' : `${G.fmt(c)} m`;
+        const box = dlg.querySelector('#alignBox');
+        box.hidden = !edgeCase(b);
+        const al = box.hidden ? '' : dlg.querySelector('input[name=align]:checked')?.value;
+        dlg.querySelector('#distField').hidden = al === 'on';
       };
       dlg.addEventListener('change', upd);
+      upd();
     },
   });
   if (r.value !== true) return;
-  const D = G.parseNum(r.data.dist);
-  if (!isFinite(D)) { toast('Ungültiger Abstand', 'warn'); return; }
   const b = r.data.bt === 'mat' ? { kind: 'mat', mat: r.data.mat } : bClicked;
-  if (b.id && K.dependsOn(b.id, a.id)) { toast('Nicht möglich: der Bezug hängt bereits von diesem Objekt ab (Kreisbezug)', 'warn'); return; }
+  const align = edgeCase(b) ? r.data.align || null : null;
+  const D = align === 'on' ? 0 : G.parseNum(r.data.dist);
+  if (!isFinite(D)) { toast('Ungültiger Abstand', 'warn'); return; }
+  if (b.id && K.dependsOn(b.id, a.id)) { toast('Nicht möglich: der Bezug gehört zur selben Gruppe oder hängt bereits von diesem Objekt ab', 'warn'); return; }
+  const mode = partial && r.data.mode === 'point' ? 'point' : null;
   const s = store.byId(a.id);
   store.checkpoint();
-  if (r.data.hold) {
-    if (!K.addConstraint(a, b, D)) { store.undoStack.pop(); toast('Abstand lässt sich nicht bestimmen', 'warn'); return; }
-  } else {
-    const m = K.measure({ a, b, side: 0 });
-    const mv = m.move(D);
-    G.translateShape(s, mv.x, mv.y);
-  }
-  store.selectedId = s.id;
+  const c = K.addConstraint(a, b, D, { align, mode });
+  if (!c) { store.undoStack.pop(); toast('Abstand lässt sich nicht bestimmen', 'warn'); return; }
+  K.solveConstraints();
+  K.slideToOverlap(c);
+  // nur einmal anwenden: Bindung nach dem Lösen wieder entfernen
+  if (!r.data.hold) store.project.constraints = store.project.constraints.filter(x => x !== c);
+  store.setSel(s.id);
   setTool('select');
   store.changed();
   store.emit('selection');
-  toast(r.data.hold ? `Abstand ${G.fmt(D)} m festgelegt und gebunden` : `Auf ${G.fmt(D)} m verschoben`, 'ok');
+  const what = align === 'on' ? 'Kanten aufeinandergelegt' : align === 'par' ? `Kanten parallel im Abstand ${G.fmt(D)} m` : `Abstand ${G.fmt(D)} m`;
+  if (K.conflicts.has(c.id)) toast(`${what} – lässt sich mit den übrigen Bindungen und Sperren nicht ganz erfüllen`, 'warn');
+  else toast(r.data.hold ? `${what} festgelegt und gebunden` : `${what} – einmalig ausgerichtet`, 'ok');
 }
 
 // Maßlinien der Bindungen (Weltkoordinaten)
@@ -487,7 +506,13 @@ function constraintLines() {
   for (const c of store.project.constraints || []) {
     const s = store.byId(c.a.id);
     if (!s || !isShown(s)) continue;
-    const m = K.measure(c);
+    let m;
+    if (c.align) {
+      const g = K.alignGeom(c);
+      if (!g) continue;
+      const mid = (p, q) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+      m = c.align === 'on' ? { p1: g.a1, p2: g.a2, g } : { p1: mid(g.f1, g.f2), p2: mid(g.a1, g.a2), g };
+    } else m = K.measure(c);
     if (m) out.push({ c, m, s });
   }
   return out;
@@ -505,13 +530,20 @@ function selectDown(e, raw) {
       return;
     }
   }
+  const hit = hitTest(raw);
+  if (e.ctrlKey || e.metaKey) {
+    // Strg+Klick: Mehrfachauswahl
+    if (hit) store.toggleSelect(hit.id);
+    return;
+  }
   for (const { m, s } of constraintLines()) {
     if (G.closestOnSeg(sp, S(m.p1), S(m.p2)).d < 6) { store.select(s.id); return; }
   }
-  const hit = hitTest(raw);
   if (hit) {
-    store.select(hit.id);
-    ed.drag = { kind: 'move', id: hit.id, start: raw, orig: JSON.parse(JSON.stringify(hit)), ref: nearestVertex(hit, raw), started: false };
+    if (!store.isSel(hit.id)) store.select(hit.id);
+    // Gruppen bewegen sich immer als Ganzes
+    const ids = [...new Set(store.selIds.flatMap(id => store.groupIds(id)))];
+    ed.drag = { kind: 'move', id: hit.id, ids, start: raw, orig: ids.map(id => JSON.parse(JSON.stringify(store.byId(id)))), ref: nearestVertex(hit, raw), started: false };
     return;
   }
   const bg = store.project.background;
@@ -568,16 +600,21 @@ function dragEdit(d, raw) {
     if (d.blocked) return;
     if (!d.started) {
       if (G.dist(S(raw), S(d.start)) < 3) return;
-      if (K.hasPosLock(s)) { d.blocked = true; toast('Verschieben nicht möglich: Punkte oder Kanten-Lage sind fixiert', 'warn'); return; }
+      const shapes = d.ids.map(id => store.byId(id)).filter(Boolean);
+      if (shapes.some(x => K.hasPosLock(x))) { d.blocked = true; toast('Verschieben nicht möglich: Punkte oder Kanten-Lage sind fixiert', 'warn'); return; }
+      if (shapes.some(x => !isEditable(x))) { d.blocked = true; toast('Verschieben nicht möglich: ein Objekt der Auswahl ist gesperrt oder ausgeblendet', 'warn'); return; }
       store.checkpoint(); d.started = true;
     }
     const target = { x: d.ref.x + raw.x - d.start.x, y: d.ref.y + raw.y - d.start.y };
-    const sn = snapPoint(target, { base: d.ref, exclude: { id: s.id } });
-    const o = d.orig;
-    if (s.type === 'poly') s.points = o.points.map(p => ({ ...p }));
-    else if (s.type === 'circle') { s.cx = o.cx; s.cy = o.cy; }
-    else if (s.type === 'dim') { s.a = { ...o.a }; s.b = { ...o.b }; }
-    G.translateShape(s, sn.x - d.ref.x, sn.y - d.ref.y);
+    const sn = snapPoint(target, { base: d.ref, exclude: { ids: new Set(d.ids) } });
+    d.ids.forEach((id, i) => {
+      const x = store.byId(id), o = d.orig[i];
+      if (!x) return;
+      if (x.type === 'poly') x.points = o.points.map(p => ({ ...p }));
+      else if (x.type === 'circle') { x.cx = o.cx; x.cy = o.cy; }
+      else if (x.type === 'dim') { x.a = { ...o.a }; x.b = { ...o.b }; }
+      G.translateShape(x, sn.x - d.ref.x, sn.y - d.ref.y);
+    });
     ed.cur = sn;
   } else if (d.kind === 'handle') {
     if (!d.started) { store.checkpoint(); d.started = true; }
@@ -739,6 +776,9 @@ function onKey(e) {
     if (kk === 'z' && !e.shiftKey) { e.preventDefault(); store.undo(); }
     else if (kk === 'y' || (kk === 'z' && e.shiftKey)) { e.preventDefault(); store.redo(); }
     else if (kk === 'd') { e.preventDefault(); duplicateSelected(); }
+    else if (kk === 'g' && !e.shiftKey) { e.preventDefault(); groupSelected(); }
+    else if (kk === 'g' && e.shiftKey) { e.preventDefault(); ungroupSelected(); }
+    else if (kk === 'a' && ed.tool === 'select') { e.preventDefault(); store.selIds = store.project.shapes.filter(isEditable).map(x => x.id); store.selectedId = store.selIds[0] || null; store.emit('selection'); }
     return;
   }
   if (k === ' ') { ed.space = true; e.preventDefault(); return; }
@@ -752,12 +792,14 @@ function onKey(e) {
   if (k === 'F8') { e.preventDefault(); toggleSetting('ortho'); return; }
   if (k === 'F9') { e.preventDefault(); toggleSetting('snapGrid'); return; }
   if (k === 'F3') { e.preventDefault(); toggleSetting('snapObj'); return; }
-  if (k.startsWith('Arrow') && store.selected() && isEditable(store.selected()) && ed.tool === 'select') {
+  if (k.startsWith('Arrow') && store.selIds.length && ed.tool === 'select') {
     e.preventDefault();
+    const shapes = [...new Set(store.selIds.flatMap(id => store.groupIds(id)))].map(id => store.byId(id));
+    if (!shapes.every(isEditable)) return;
     const st = e.shiftKey ? store.project.settings.grid / 10 : store.project.settings.grid;
     const dx = k === 'ArrowLeft' ? -st : k === 'ArrowRight' ? st : 0;
     const dy = k === 'ArrowUp' ? -st : k === 'ArrowDown' ? st : 0;
-    store.checkpoint(); G.translateShape(store.selected(), dx, dy); store.changed();
+    store.checkpoint(); shapes.forEach(x => G.translateShape(x, dx, dy)); store.changed();
     return;
   }
   const printable = k.length === 1 && !e.altKey;
@@ -798,28 +840,70 @@ export function cancel() {
 }
 
 export function deleteSelected() {
-  const s = store.selected();
-  if (!s) return;
+  const ids = new Set(store.selIds);
+  if (!ids.size) return;
   store.checkpoint();
-  store.project.shapes = store.project.shapes.filter(x => x !== s);
-  store.selectedId = null;
+  store.project.shapes = store.project.shapes.filter(x => !ids.has(x.id));
+  store.setSel(null);
   store.changed();
   store.emit('selection');
 }
 
 export function duplicateSelected() {
-  const s = store.selected();
-  if (!s) return;
-  const c = JSON.parse(JSON.stringify(s));
-  c.id = uid();
-  if (c.lk) c.lk = { len: c.lk.len || {} }; // Positionssperren gelten nicht für die Kopie
+  const sel = store.selection();
+  if (!sel.length) return;
   const off = store.project.settings.grid || 0.5;
-  G.translateShape(c, off, off);
+  const gmap = {};
   store.checkpoint();
-  store.project.shapes.push(c);
-  store.selectedId = c.id;
+  const copies = sel.map(s => {
+    const c = JSON.parse(JSON.stringify(s));
+    c.id = uid();
+    if (c.lk) c.lk = { len: c.lk.len || {} }; // Positionssperren gelten nicht für die Kopie
+    if (c.group) {
+      // Kopie einer Gruppe bekommt eine eigene Gruppe
+      if (!gmap[c.group]) { gmap[c.group] = uid(); store.project.groups[gmap[c.group]] = { name: (store.project.groups[c.group]?.name || 'Gruppe') + ' (Kopie)' }; }
+      c.group = gmap[c.group];
+    }
+    G.translateShape(c, off, off);
+    store.project.shapes.push(c);
+    return c;
+  });
+  store.selectedId = copies[0].id;
+  store.selIds = copies.map(c => c.id);
   store.changed();
   store.emit('selection');
+}
+
+// ---------- Gruppen ----------
+export function groupSelected() {
+  const sel = store.selection();
+  if (sel.length < 2) { toast('Zum Gruppieren mindestens zwei Objekte mit Strg+Klick auswählen', 'warn'); return; }
+  store.checkpoint();
+  const gid = uid(), p = store.project;
+  const old = new Set(sel.map(s => s.group).filter(Boolean));
+  const n = Object.keys(p.groups).length + 1;
+  p.groups[gid] = { name: `Gruppe ${n}` };
+  for (const s of p.shapes) if (store.isSel(s.id) || (s.group && old.has(s.group))) s.group = gid;
+  for (const g of old) delete p.groups[g];
+  // Bindungen innerhalb der Gruppe sind jetzt sinnlos
+  const ids = new Set(p.shapes.filter(s => s.group === gid).map(s => s.id));
+  p.constraints = (p.constraints || []).filter(c => !(ids.has(c.a.id) && ids.has(c.b.id)));
+  store.setSel(sel[0].id);
+  store.changed();
+  store.emit('selection');
+  toast(`${ids.size} Objekte gruppiert`, 'ok');
+}
+
+export function ungroupSelected() {
+  const groups = new Set(store.selection().map(s => s.group).filter(Boolean));
+  if (!groups.size) { toast('Keine Gruppe ausgewählt', 'warn'); return; }
+  store.checkpoint();
+  const p = store.project;
+  for (const s of p.shapes) if (groups.has(s.group)) delete s.group;
+  for (const g of groups) delete p.groups[g];
+  store.changed();
+  store.emit('selection');
+  toast('Gruppierung aufgehoben', 'ok');
 }
 
 function splitPair(t, commaIsSep) {
@@ -1113,8 +1197,8 @@ function labelsSVG(present) {
   let out = '';
   for (const s of orderedShapes(p.shapes)) {
     if (!isShown(s)) continue;
-    const sel = s.id === store.selectedId;
-    if (s.type === 'dim') { out += dimSVG(s, sel); continue; }
+    const sel = store.selIds.length === 1 && s.id === store.selectedId;
+    if (s.type === 'dim') { out += dimSVG(s, store.isSel(s.id)); continue; }
     const m = topMat(s);
     const b = G.shapeBBox(s);
     const sw = (b.maxX - b.minX) * V().s, sh = (b.maxY - b.minY) * V().s;
@@ -1160,17 +1244,34 @@ const CON = '#7b3fbf';
 function constraintsSVG(present) {
   if (ed.exporting) return '';
   let out = '';
+  const dot = (p, col) => `<circle cx="${n2(p.x)}" cy="${n2(p.y)}" r="2.6" fill="${col}"/>`;
+  const dline = (p, q, col, w) => G.dist(p, q) > 0.5 ? `<line x1="${n2(p.x)}" y1="${n2(p.y)}" x2="${n2(q.x)}" y2="${n2(q.y)}" stroke="${col}" stroke-width="${w}" stroke-dasharray="5 3"/>` : '';
   for (const { c, m, s } of constraintLines()) {
-    const sel = store.selectedId === s.id || store.selectedId === c.b.id;
+    const sel = store.isSel(s.id) || store.isSel(c.b.id);
     if (present && !sel) continue;
-    const a = S(m.p1), b = S(m.p2);
     const bad = K.conflicts.has(c.id);
-    const col = bad ? '#c62828' : CON;
-    const L = G.dist(a, b);
-    out += `<g opacity="${sel || !present ? 1 : 0.8}"><circle cx="${n2(a.x)}" cy="${n2(a.y)}" r="2.6" fill="${col}"/><circle cx="${n2(b.x)}" cy="${n2(b.y)}" r="2.6" fill="${col}"/>`;
-    if (L > 0.5) out += `<line x1="${n2(a.x)}" y1="${n2(a.y)}" x2="${n2(b.x)}" y2="${n2(b.y)}" stroke="${col}" stroke-width="${sel ? 1.8 : 1.2}" stroke-dasharray="5 3"/>`;
-    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-    out += TXT(mx, my - 9, `${bad ? '⚠ ' : '⛓ '}${G.fmt(c.dist)} m`, { size: 11, weight: 700, fill: col, rot: L > 30 ? uprightAngle(a, b) : 0 }) + '</g>';
+    const col = bad ? '#c62828' : CON, w = sel ? 1.8 : 1.2;
+    const warn = bad ? '⚠ ' : '';
+    out += `<g opacity="${sel || !present ? 1 : 0.8}">`;
+    if (c.align === 'on') {
+      // Kanten aufeinander: gemeinsame Linie hervorheben
+      const a = S(m.g.a1), b = S(m.g.a2), L = G.dist(a, b);
+      let nx = -(b.y - a.y) / (L || 1), ny = (b.x - a.x) / (L || 1);
+      if (ny > 0) { nx = -nx; ny = -ny; }
+      out += `<line x1="${n2(a.x)}" y1="${n2(a.y)}" x2="${n2(b.x)}" y2="${n2(b.y)}" stroke="${col}" stroke-width="${sel ? 7 : 5}" stroke-opacity="0.28" stroke-linecap="round"/>`
+        + `<line x1="${n2(a.x)}" y1="${n2(a.y)}" x2="${n2(b.x)}" y2="${n2(b.y)}" stroke="${col}" stroke-width="${w}" stroke-dasharray="2 4"/>` + dot(a, col) + dot(b, col);
+      out += TXT((a.x + b.x) / 2 + nx * 12, (a.y + b.y) / 2 + ny * 12, `${warn}≡ aufeinander`, { size: 11, weight: 700, fill: col, rot: L > 60 ? uprightAngle(a, b) : 0 });
+    } else if (c.align === 'par') {
+      const f1 = S(m.g.f1), f2 = S(m.g.f2), a1 = S(m.g.a1), a2 = S(m.g.a2);
+      out += dline(f1, a1, col, w) + dline(f2, a2, col, w) + dot(f1, col) + dot(a1, col) + dot(f2, col) + dot(a2, col);
+      const p = S(m.p1), q = S(m.p2), mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
+      out += TXT(mx, my, `${warn}parallel ${G.fmt(c.dist)} m`, { size: 11, weight: 700, fill: col });
+    } else {
+      const a = S(m.p1), b = S(m.p2), L = G.dist(a, b);
+      out += dot(a, col) + dot(b, col) + dline(a, b, col, w);
+      out += TXT((a.x + b.x) / 2, (a.y + b.y) / 2 - 9, `${warn || '⛓ '}${G.fmt(c.dist)} m${c.mode === 'point' ? ' ·' : ''}`, { size: 11, weight: 700, fill: col, rot: L > 30 ? uprightAngle(a, b) : 0 });
+    }
+    out += '</g>';
   }
   return out;
 }
@@ -1235,6 +1336,7 @@ export function renderOverlay() {
   if (!svg) return;
   if (ed.exporting) { $.overlay.innerHTML = ''; return; }
   let o = '';
+  o += selectionOverlay();
   const sel = store.selected();
   if (sel && isShown(sel)) {
     if (sel.type === 'poly') {
@@ -1309,6 +1411,30 @@ export function renderOverlay() {
   $.overlay.innerHTML = o;
 }
 
+// Mehrfachauswahl / Gruppe: Umrisse und gemeinsamer Rahmen
+function selectionOverlay() {
+  const ids = store.selIds;
+  const one = ids.length === 1 ? store.byId(ids[0]) : null;
+  const groupOf = one?.group;
+  if (ids.length < 2 && !groupOf) return '';
+  const shapes = (ids.length > 1 ? store.selection() : store.project.shapes.filter(x => x.group === groupOf)).filter(isShown);
+  if (!shapes.length) return '';
+  let o = '';
+  if (ids.length > 1) for (const x of shapes) {
+    const pts = G.outline(x).map(S);
+    if (pts.length > 1) o += `<path d="${G.lineD(pts, G.isClosed(x))}" fill="none" stroke="${ACC}" stroke-width="2" stroke-dasharray="6 4"/>`;
+  }
+  const b = shapes.map(G.shapeBBox).reduce((a, c) => ({ minX: Math.min(a.minX, c.minX), minY: Math.min(a.minY, c.minY), maxX: Math.max(a.maxX, c.maxX), maxY: Math.max(a.maxY, c.maxY) }));
+  const p = S({ x: b.minX, y: b.minY }), q = S({ x: b.maxX, y: b.maxY }), pad = 8;
+  const gids = new Set(shapes.map(x => x.group));
+  const isGroup = gids.size === 1 && !gids.has(undefined);
+  const col = isGroup ? '#7b3fbf' : ACC;
+  const label = isGroup ? `▣ ${store.project.groups[[...gids][0]]?.name || 'Gruppe'}${ids.length === 1 ? ' · Einzelbearbeitung' : ''}` : `${shapes.length} Objekte ausgewählt`;
+  o += `<rect x="${p.x - pad}" y="${p.y - pad}" width="${q.x - p.x + 2 * pad}" height="${q.y - p.y + 2 * pad}" rx="6" fill="none" stroke="${col}" stroke-width="1.5" stroke-dasharray="${isGroup ? '10 3 2 3' : '4 4'}" opacity="${ids.length === 1 ? 0.5 : 1}"/>`;
+  o += TXT(p.x - pad + 4, p.y - pad - 9, label, { size: 11.5, weight: 700, fill: col, anchor: 'start' });
+  return o;
+}
+
 function featureSVG(ref, col, strong) {
   const g = K.refGeom(ref);
   const s = store.byId(ref.id);
@@ -1347,15 +1473,15 @@ export function exportSVGString(widthPx = 2400) {
   const pad = 1;
   const bw = b.maxX - b.minX + pad * 2, bh = b.maxY - b.minY + pad * 2;
   const W = widthPx, H = Math.round((W * bh) / bw) + 0;
-  const v = V(), saved = { ...v }, selSaved = store.selectedId;
+  const v = V(), saved = { ...v }, selSaved = [store.selectedId, store.selIds];
   v.s = W / bw; v.ox = -(b.minX - pad) * v.s; v.oy = -(b.minY - pad) * v.s;
-  store.selectedId = null;
+  store.selectedId = null; store.selIds = [];
   ed.exporting = true; ed.vw = W; ed.vh = H;
   render();
   const clone = svg.cloneNode(true);
   ed.exporting = false;
   Object.assign(v, saved);
-  store.selectedId = selSaved;
+  [store.selectedId, store.selIds] = selSaved;
   render();
   clone.removeAttribute('class'); clone.removeAttribute('tabindex'); clone.removeAttribute('data-tool'); clone.removeAttribute('id');
   clone.setAttribute('width', W); clone.setAttribute('height', H);

@@ -354,3 +354,15 @@ dialog::backdrop { background: rgba(20, 35, 20, .35); backdrop-filter: blur(2px)
 .con.bad { background: #fdecec; border-color: #f2c4c4; }
 .con-txt { line-height: 1.35; }
 .con-txt small { display: block; margin-top: 2px; }
+
+/* ---------- Gruppen ---------- */
+.logo-sw.grp { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: #f1eafa; color: #7b3fbf; font-size: 20px; }
+.group-note { margin: 0 16px 6px; padding: 8px 10px; background: #f5f0fb; border: 1px solid #e2d6f3; border-radius: 9px; font-size: 12.5px; color: #4a2b73; }
+.group-note .btn { margin-top: 6px; }
+.members { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.members li { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 8px; background: #f6f8f3; cursor: pointer; font-size: 13px; }
+.members li:hover { background: var(--acc-2); }
+.members li small { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.members li .edit { color: var(--muted); font-size: 12px; }
+.gbadge { margin-left: 6px; padding: 0 5px; border-radius: 5px; background: #f1eafa; color: #7b3fbf; font-size: 10.5px; font-weight: 600; }
+.tag { display: inline-block; padding: 0 5px; border-radius: 5px; background: #ebe2f7; color: #5b2d97; font-size: 10.5px; font-weight: 600; }
