@@ -1,0 +1,64 @@
+# 🌿 PerfectGarden – Gartenplaner im Browser
+
+Gartenplanung wie in einem 2D-CAD-Programm: Maße eintippen, Punkte fangen und verbinden, einen Grundriss als PDF hinterlegen. Jede Fläche bekommt Material, Farbe und Schichtdicken. Daraus entsteht automatisch eine Einkaufsliste mit Volumen, Gewicht, Gebinden und Kosten.
+
+![Screenshot](docs/screenshot.png)
+
+**Online starten:** https://gigglerus.github.io/PerfectGarden/
+
+## Funktionen
+
+- **CAD-Zeichnen**: Linie/Polylinie, Fläche (Polygon), Rechteck, Kreis, Freihand (geglättete Freiform), Bäume/Sträucher, Bemaßung
+- **Maßeingabe** über die Befehlszeile: `4.5` (Länge in Mausrichtung), `5<90` (Länge<Winkel), `@2;1.5` (relativ), `10;5` (absolut), `4x3` (Rechteck), `d3` (Kreisdurchmesser), `450cm`
+- **Fang**: Endpunkte □, Mittelpunkte △, Kanten ×, Kreismittelpunkte ○, Raster. Dazu Ortho 0°/45°/90° (F8 oder Shift halten)
+- **Verbinden**: Eine Linie, die am Endpunkt einer anderen beginnt, wird angehängt. Schließt sich der Zug, wird er automatisch zur Fläche
+- **Bearbeiten**: Punkte ziehen, Punkte per Doppelklick einfügen, mit Alt+Klick löschen; Kantenlängen und Winkel numerisch ändern (die folgenden Punkte wandern mit), Rechteck-Breite/-Tiefe, drehen, duplizieren, Rückgängig/Wiederholen
+- **Grundriss-Import**: PDF (Seitenauswahl, Maßstab z. B. 1:100 → echte Größe) oder Bild (PNG/JPG). Kalibrieren über zwei Punkte einer bekannten Strecke, Deckkraft einstellbar
+- **Schichtaufbau** je Fläche, z. B. Pflaster 8 cm / Splitt 4 cm / Schotter 25 cm, optional mit Aushubberechnung
+- **Materialbibliothek** mit Schüttdichte (t/m³), Verdichtungsfaktor, Gebindegröße (Sack/Big Bag), Stück pro m² bzw. m, Verschnitt, Preis und Textur. Alles editierbar, dazu ein Umrechner Volumen ⇄ Gewicht ⇄ Fläche
+- **Einkaufsliste**: Mengen je Material (Fläche, Länge, Volumen eingebaut/lose, Gewicht, Bestellmenge, Kosten), Aushub, Details je Objekt. Export als CSV (Excel) oder Druck/PDF
+- **Darstellung**: Plan-Modus (technisch, mit Raster) und Präsentationsmodus (Texturen für Rasen, Kies, Pflaster, Holz, Wasser, Pflanzen, Bäume mit Schatten, Nordpfeil, Maßstab). Export als PNG/SVG
+- **Speichern**: automatisch im Browser (IndexedDB), dazu Projektdatei `.garden.json` zum Speichern und Öffnen. Drag & Drop von PDF/Bild/Projekt auf die Zeichenfläche
+
+## So wird gerechnet
+
+| Größe | Formel |
+|---|---|
+| Volumen eingebaut | Fläche × Schichtdicke |
+| Volumen lose (Liefermenge) | Volumen eingebaut × Verdichtungsfaktor |
+| Gewicht | Volumen lose × Schüttdichte |
+| Gebinde | Volumen lose ÷ Gebindegröße (aufgerundet) |
+| Flächen-/Längenmaterial | Fläche bzw. Länge × Faktor × (1 + Verschnitt) |
+| Aushub | Fläche × Summe der Schichtdicken × Auflockerungsfaktor |
+
+Offene Linien mit Breite (z. B. ein Kiesweg) rechnen mit der Fläche Länge × Breite.
+
+## Lokal starten
+
+Kein Build nötig, reines HTML/CSS/JavaScript (ES-Module). Wegen der Module muss die App über einen lokalen Webserver laufen:
+
+```bash
+python -m http.server 8000
+# dann http://localhost:8000 öffnen
+```
+
+pdf.js wird nur beim PDF-Import vom CDN (jsdelivr) nachgeladen.
+
+## Projektstruktur
+
+```
+index.html            Oberfläche
+css/style.css         Styles
+js/main.js            Start, Tabs, Datei-Menü, Import/Export
+js/editor.js          SVG-Zeichenfläche, Werkzeuge, Fang, Befehlszeile
+js/geometry.js        Geometrie (Flächen, Längen, Glättung, Kanten bearbeiten)
+js/materials.js       Materialbibliothek, Umrechnung, Texturen
+js/props.js           Eigenschaften-Panel
+js/materialsView.js   Materialtabelle & Umrechner
+js/shopping.js        Einkaufsliste
+js/pdfimport.js       PDF/Bild-Import
+js/state.js           Projektzustand, Undo/Redo
+js/storage.js         Autosave (IndexedDB), Datei-Helfer
+js/demo.js            Beispielgarten
+tests/                Browser-Selbsttests (selftest.html, pdftest.html)
+```

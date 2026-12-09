@@ -1,0 +1,309 @@
+// Eigenschaften-Panel (rechts) für ausgewählte Form bzw. Projekt
+import { store } from './state.js';
+import * as G from './geometry.js';
+import { layerQuantity, CALC } from './materials.js';
+import { shapeGeo } from './shopping.js';
+import { esc, toast } from './ui.js';
+import { setTool, duplicateSelected, deleteSelected, zoomFit } from './editor.js';
+
+let el, actions = {};
+
+export function initProps(panel, acts) {
+  el = panel; actions = acts || {};
+  el.addEventListener('change', onChange);
+  el.addEventListener('click', onClick);
+  el.addEventListener('input', e => {
+    const k = e.target.dataset.k;
+    if (k === 'opacity' || k === 'bg.opacity') onChange(e, true);
+  });
+  store.on('selection', render);
+  store.on('materials', render);
+  store.on('loaded', render);
+  store.on('change', () => (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' ? updateLive() : render()));
+}
+
+const TYPE = s => s.type === 'circle' ? 'Kreis' : s.type === 'dim' ? 'Bemaßung' : s.type === 'poly'
+  ? (s.rect ? 'Rechteck' : s.smooth ? (s.closed ? 'Freiform-Fläche' : 'Freihand-Linie') : s.closed ? 'Fläche' : 'Linie') : 'Objekt';
+
+const inp = (k, v, attrs = '') => `<input data-k="${k}" value="${esc(v)}" ${attrs}>`;
+const numInp = (k, v, d = 2, attrs = '') => inp(k, G.fmt(v, d), `inputmode="decimal" class="num" ${attrs}`);
+const matOptions = cur => {
+  const groups = {};
+  for (const m of store.project.materials) (groups[m.category || 'Sonstiges'] ||= []).push(m);
+  return Object.entries(groups).map(([g, ms]) => `<optgroup label="${esc(g)}">${ms.map(m => `<option value="${m.id}"${m.id === cur ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</optgroup>`).join('');
+};
+
+export function render() {
+  if (!el) return;
+  const s = store.selected();
+  el.innerHTML = s ? shapePanel(s) : projectPanel();
+  updateLive();
+}
+
+function quantitiesHTML(s) {
+  const geo = shapeGeo(s);
+  return (s.layers || []).map(l => {
+    const m = store.mat(l.materialId);
+    if (!m || m.calc === 'none') return '';
+    const q = layerQuantity(m, l.thickness, geo);
+    let t = '';
+    if (m.calc === 'volume') t = `${G.fmt(q.vf, 3)} m³ eingebaut · ${G.fmt(q.vl, 3)} m³ lose${q.w ? ` · ${G.fmt(q.w, 2)} t` : ''}`;
+    else if (m.calc === 'area') t = `${G.fmt(q.area)} m²${q.w ? ` · ${G.fmt(q.w, 2)} t` : ''}`;
+    else if (m.calc === 'length') t = `${G.fmt(q.length)} m`;
+    else t = '1 Stück';
+    return `<li><span class="sw" style="background:${esc(m.color)}"></span><b>${esc(m.name)}</b><span>${t}</span></li>`;
+  }).join('');
+}
+
+function updateLive() {
+  const s = store.selected();
+  if (!s) {
+    const tot = el.querySelector('[data-live="stats"]');
+    if (tot) tot.innerHTML = statsHTML();
+    return;
+  }
+  const set = (k, v) => { const n = el.querySelector(`[data-live="${k}"]`); if (n) n.innerHTML = v; };
+  set('area', `${G.fmt(G.shapeArea(s))} m²`);
+  set('len', `${G.fmt(G.shapeLength(s))} m`);
+  set('qty', quantitiesHTML(s));
+  const swatch = el.querySelector('.props-head .sw');
+  const m = store.mat(s.layers?.[0]?.materialId);
+  if (swatch) swatch.style.background = s.color || m?.color || '#999';
+}
+
+function shapePanel(s) {
+  const m = store.mat(s.layers?.[0]?.materialId);
+  const closed = G.isClosed(s);
+  let h = `<div class="props-head"><span class="sw big"></span><div><small>${TYPE(s)}</small>${inp('name', s.name || '', `placeholder="${esc(m?.name || 'Name')}"`)}</div></div>`;
+
+  // Maße
+  h += `<section><h5>Maße</h5><div class="kv">`;
+  if (s.type === 'dim') {
+    h += `<label>Länge</label><div class="unit-in">${numInp('dimlen', G.dist(s.a, s.b))}<span>m</span></div>`;
+    h += `<label>Winkel</label><div class="unit-in">${numInp('dimang', G.angleDeg(s.a, s.b), 1)}<span>°</span></div>`;
+  } else {
+    if (closed) h += `<label>Fläche</label><b data-live="area"></b>`;
+    h += `<label>${closed ? 'Umfang' : 'Länge'}</label><b data-live="len"></b>`;
+    if (s.rect && s.points.length === 4) {
+      const { w, h: hh } = G.rectSize(s);
+      h += `<label>Breite</label><div class="unit-in">${numInp('rw', w)}<span>m</span></div>`;
+      h += `<label>Tiefe</label><div class="unit-in">${numInp('rh', hh)}<span>m</span></div>`;
+    }
+    if (s.type === 'circle') {
+      h += `<label>Radius</label><div class="unit-in">${numInp('r', s.r)}<span>m</span></div>`;
+      h += `<label>Durchmesser</label><div class="unit-in">${numInp('d', s.r * 2)}<span>m</span></div>`;
+    }
+    if (s.type === 'poly' && !s.closed) h += `<label>Breite</label><div class="unit-in">${numInp('width', (s.width || 0) * 100, 1)}<span>cm</span></div>`;
+  }
+  h += `</div>`;
+  if (s.type !== 'circle') h += `<div class="rot"><label>Drehen um</label><div class="unit-in">${numInp('rotateBy', 0, 1, 'id="rotVal"')}<span>°</span></div><button class="btn sm" data-act="rotate">Drehen</button><button class="btn sm ghost" data-act="rot90">↺ 90°</button></div>`;
+  h += `</section>`;
+
+  if (s.type !== 'dim') {
+    // Schichten
+    h += `<section><h5>Aufbau / Schichten <small>oben → unten</small></h5><div class="layers">`;
+    (s.layers || []).forEach((l, i) => {
+      const lm = store.mat(l.materialId);
+      h += `<div class="layer"><span class="sw" style="background:${esc(lm?.color || '#999')}"></span>
+        <select data-k="layer.${i}.mat">${matOptions(l.materialId)}</select>
+        <div class="unit-in">${numInp(`layer.${i}.t`, l.thickness, 1, 'title="Dicke"')}<span>cm</span></div>
+        <div class="layer-btns">
+          <button class="icon-btn" data-act="lup" data-i="${i}" title="nach oben" ${i ? '' : 'disabled'}>↑</button>
+          <button class="icon-btn danger" data-act="ldel" data-i="${i}" title="entfernen">✕</button>
+        </div></div>`;
+    });
+    h += `</div><button class="btn sm ghost" data-act="ladd">+ Schicht hinzufügen</button>`;
+    h += `<ul class="qty" data-live="qty"></ul>`;
+    if (m && m.calc !== 'none') h += `<p class="muted tiny">Berechnung: ${CALC[m.calc]}</p>`;
+    h += `</section>`;
+
+    // Darstellung
+    h += `<section><h5>Darstellung</h5><div class="kv">
+      <label>Farbe</label><div class="color-row"><input type="color" data-k="color" value="${esc(s.color || m?.color || '#9e9e9e')}">${s.color ? '<button class="btn sm ghost" data-act="colreset">Materialfarbe</button>' : '<small class="muted">Materialfarbe</small>'}</div>
+      <label>Deckkraft</label><input type="range" min="0.1" max="1" step="0.05" data-k="opacity" value="${s.opacity ?? 1}">
+    </div>`;
+    if (s.type === 'poly') h += `<label class="check"><input type="checkbox" data-k="smooth" ${s.smooth ? 'checked' : ''}> Kanten glätten (organische Form)</label>`;
+    h += `</section>`;
+
+    h += `<section><h5>Optionen</h5>
+      ${closed ? `<label class="check"><input type="checkbox" data-k="excavate" ${s.excavate ? 'checked' : ''}> Aushub berechnen (Fläche × Gesamtdicke)</label>` : ''}
+      <label class="check"><input type="checkbox" data-k="locked" ${s.locked ? 'checked' : ''}> Sperren (nicht verschiebbar)</label>
+      ${s.type === 'poly' && !s.closed && s.points.length > 2 ? '<button class="btn sm ghost" data-act="close">Zu Fläche schließen</button>' : ''}
+      ${s.type === 'poly' && s.closed && !s.rect ? '<button class="btn sm ghost" data-act="open">Fläche öffnen (Linie)</button>' : ''}
+    </section>`;
+  }
+
+  // Segmente
+  if (s.type === 'poly' && !s.smooth) {
+    const n = s.points.length, segs = n - 1 + (s.closed ? 1 : 0);
+    h += `<section><details ${n <= 8 ? 'open' : ''}><summary><h5>Segmente &amp; Punkte</h5></summary><table class="segs"><thead><tr><th>#</th><th>Länge m</th><th>Winkel °</th></tr></thead><tbody>`;
+    for (let i = 0; i < segs; i++) {
+      const a = s.points[i], b = s.points[(i + 1) % n];
+      h += `<tr><td>${i + 1}</td><td>${numInp(`edge.${i}`, G.dist(a, b))}</td><td>${numInp(`eang.${i}`, G.angleDeg(a, b), 1)}</td></tr>`;
+    }
+    h += `</tbody></table><table class="segs"><thead><tr><th>Pkt</th><th>X</th><th>Y</th></tr></thead><tbody>`;
+    s.points.forEach((p, i) => { h += `<tr><td>${i + 1}</td><td>${numInp(`vx.${i}`, p.x)}</td><td>${numInp(`vy.${i}`, -p.y)}</td></tr>`; });
+    h += `</tbody></table><p class="muted tiny">Länge ändern verschiebt die folgenden Punkte mit – wie im CAD.</p></details></section>`;
+  }
+
+  h += `<div class="btnrow">
+    <button class="btn sm" data-act="dup" title="Strg+D">Duplizieren</button>
+    <button class="btn sm" data-act="front">Nach vorne</button>
+    <button class="btn sm" data-act="back">Nach hinten</button>
+    <button class="btn sm danger" data-act="del" title="Entf">Löschen</button></div>`;
+  return h;
+}
+
+function statsHTML() {
+  const by = new Map();
+  for (const s of store.project.shapes) {
+    if (!G.isClosed(s) || s.hidden) continue;
+    const m = store.mat(s.layers?.[0]?.materialId);
+    if (!m) continue;
+    by.set(m, (by.get(m) || 0) + G.shapeArea(s));
+  }
+  if (!by.size) return '<p class="muted">Noch keine Flächen gezeichnet.</p>';
+  return `<ul class="qty">${[...by].sort((a, b) => b[1] - a[1]).map(([m, a]) => `<li><span class="sw" style="background:${esc(m.color)}"></span><b>${esc(m.name)}</b><span>${G.fmt(a)} m²</span></li>`).join('')}</ul>`;
+}
+
+function projectPanel() {
+  const p = store.project, st = p.settings, bg = p.background;
+  let h = `<div class="props-head"><span class="logo-sw">🌿</span><div><small>Projekt</small><b>${esc(p.name)}</b></div></div>`;
+  h += `<section><h5>Flächenübersicht</h5><div data-live="stats"></div></section>`;
+  h += `<section><h5>Raster</h5><div class="kv">
+    <label>Rasterweite</label><select data-k="set.grid">${[0.05, 0.1, 0.25, 0.5, 1, 2].map(g => `<option value="${g}"${g === st.grid ? ' selected' : ''}>${G.fmt(g, g < 0.1 ? 2 : g < 1 ? 2 : 0)} m</option>`).join('')}</select>
+  </div><label class="check"><input type="checkbox" data-k="set.showGrid" ${st.showGrid ? 'checked' : ''}> Raster anzeigen</label></section>`;
+  h += `<section><h5>Grundriss / Hintergrund</h5>`;
+  if (bg) {
+    h += `<p class="muted tiny">${esc(bg.name || 'Plan')}${bg.calibrated ? ' · kalibriert ✓' : ' · <b class="warn">nicht kalibriert</b>'}</p>
+      <div class="kv">
+        <label>Deckkraft</label><input type="range" min="0.05" max="1" step="0.05" data-k="bg.opacity" value="${bg.opacity ?? 0.6}">
+        <label>Breite</label><div class="unit-in">${numInp('bg.width', bg.width)}<span>m</span></div>
+        <label>Position X</label><div class="unit-in">${numInp('bg.x', bg.x)}<span>m</span></div>
+        <label>Position Y</label><div class="unit-in">${numInp('bg.y', -bg.y)}<span>m</span></div>
+      </div>
+      <label class="check"><input type="checkbox" data-k="bg.visible" ${bg.visible ? 'checked' : ''}> Anzeigen</label>
+      <label class="check"><input type="checkbox" data-k="bg.locked" ${bg.locked ? 'checked' : ''}> Gesperrt (sonst mit der Maus verschiebbar)</label>
+      <div class="btnrow"><button class="btn sm primary" data-act="calib">Maßstab kalibrieren</button><button class="btn sm danger" data-act="bgdel">Entfernen</button></div>`;
+  } else {
+    h += `<p class="muted">Lade einen Grundriss (PDF oder Bild), auf dem Haus und Grundstück zu sehen sind, und zeichne darauf.</p>
+      <button class="btn sm primary" data-act="bgload">PDF / Bild laden</button>`;
+  }
+  h += `</section>`;
+  h += `<section class="tips"><h5>Schnellstart</h5><ol>
+    <li>Grundriss laden und mit einer bekannten Strecke kalibrieren.</li>
+    <li>Links ein Material wählen, dann Fläche (P), Rechteck (R), Kreis (C) oder Freihand (F) zeichnen.</li>
+    <li>Maße direkt tippen: <code>4.5</code> Enter, <code>4x3</code>, <code>5&lt;90</code>, <code>@2;1</code></li>
+    <li>Rechts Schichten mit Dicke festlegen – die Einkaufsliste rechnet automatisch.</li>
+  </ol></section>`;
+  return h;
+}
+
+function onChange(e, live = false) {
+  const t = e.target, k = t.dataset.k;
+  if (!k) return;
+  const val = t.type === 'checkbox' ? t.checked : t.value;
+  const num = () => { const v = G.parseNum(val); if (!isFinite(v)) { toast('Bitte eine gültige Zahl eingeben', 'warn'); render(); throw new Error('nan'); } return v; };
+  const p = store.project;
+  try {
+    if (k.startsWith('set.')) {
+      const key = k.slice(4);
+      p.settings[key] = key === 'grid' ? +val : val;
+      store.emit('settings');
+      store.changed();
+      return;
+    }
+    if (k.startsWith('bg.')) {
+      const bg = p.background, key = k.slice(3);
+      if (!live) store.checkpoint();
+      if (key === 'opacity') bg.opacity = +val;
+      else if (key === 'visible' || key === 'locked') bg[key] = val;
+      else if (key === 'width') { const w = num(); if (w > 0) { bg.height *= w / bg.width; bg.width = w; } }
+      else if (key === 'x') bg.x = num();
+      else if (key === 'y') bg.y = -num();
+      store.changed();
+      return;
+    }
+    const s = store.selected();
+    if (!s) return;
+    if (!live) store.checkpoint();
+    const [a, b, c] = k.split('.');
+    switch (a) {
+      case 'name': s.name = val.trim(); break;
+      case 'color': s.color = val; break;
+      case 'opacity': s.opacity = +val; break;
+      case 'smooth': s.smooth = val; if (val) s.rect = false; break;
+      case 'excavate': case 'locked': s[a] = val; break;
+      case 'width': s.width = Math.max(0, num() / 100); break;
+      case 'rw': { const { h } = G.rectSize(s); G.setRectSize(s, Math.max(0.001, num()), h); break; }
+      case 'rh': { const { w } = G.rectSize(s); G.setRectSize(s, w, Math.max(0.001, num())); break; }
+      case 'r': s.r = Math.max(0.001, num()); break;
+      case 'd': s.r = Math.max(0.001, num() / 2); break;
+      case 'dimlen': { const L = num(), cur = G.dist(s.a, s.b) || 1; s.b = G.rp({ x: s.a.x + ((s.b.x - s.a.x) / cur) * L, y: s.a.y + ((s.b.y - s.a.y) / cur) * L }); break; }
+      case 'dimang': { const r = (num() * Math.PI) / 180, L = G.dist(s.a, s.b); s.b = G.rp({ x: s.a.x + Math.cos(r) * L, y: s.a.y - Math.sin(r) * L }); break; }
+      case 'edge': G.setEdgeLength(s, +b, Math.max(0.001, num())); s.rect = false; break;
+      case 'eang': G.setEdgeAngle(s, +b, num()); s.rect = false; break;
+      case 'vx': s.points[+b] = G.rp({ x: num(), y: s.points[+b].y }); s.rect = false; break;
+      case 'vy': s.points[+b] = G.rp({ x: s.points[+b].x, y: -num() }); s.rect = false; break;
+      case 'layer': {
+        const l = s.layers[+b];
+        if (c === 'mat') {
+          l.materialId = val;
+          const m = store.mat(val);
+          if (m && (!l.thickness || +b === 0)) l.thickness = m.thickness || l.thickness;
+        } else if (c === 't') l.thickness = Math.max(0, num());
+        break;
+      }
+      case 'rotateBy': return;
+      default: return;
+    }
+    store.changed();
+    if (t.tagName === 'SELECT' || t.type === 'checkbox' || t.type === 'color') render();
+  } catch (err) { if (err.message !== 'nan') throw err; }
+}
+
+function onClick(e) {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const act = b.dataset.act;
+  const s = store.selected();
+  const p = store.project;
+  const commit = () => { store.changed(); render(); };
+  switch (act) {
+    case 'dup': duplicateSelected(); return;
+    case 'del': deleteSelected(); return;
+    case 'calib': setTool('calib'); toast('Klicke zwei Punkte einer Strecke mit bekannter Länge'); return;
+    case 'bgload': actions.importPlan?.(); return;
+    case 'bgdel': store.checkpoint(); p.background = null; commit(); return;
+  }
+  if (!s) return;
+  store.checkpoint();
+  switch (act) {
+    case 'front': p.shapes = [...p.shapes.filter(x => x !== s), s]; break;
+    case 'back': p.shapes = [s, ...p.shapes.filter(x => x !== s)]; break;
+    case 'colreset': s.color = null; break;
+    case 'ladd': {
+      const have = new Set(s.layers.map(l => l.materialId));
+      const id = s.layers.length
+        ? ['splitt', 'schotter', 'frostschutz'].find(x => store.mat(x) && !have.has(x)) || 'schotter'
+        : store.activeMaterial;
+      const m = store.mat(id) || p.materials[0];
+      s.layers.push({ materialId: m.id, thickness: m.thickness || 5 });
+      break;
+    }
+    case 'ldel': s.layers.splice(+b.dataset.i, 1); break;
+    case 'lup': { const i = +b.dataset.i; [s.layers[i - 1], s.layers[i]] = [s.layers[i], s.layers[i - 1]]; break; }
+    case 'rotate': {
+      const v = G.parseNum(el.querySelector('#rotVal')?.value);
+      if (!isFinite(v) || !v) { store.undoStack.pop(); return; }
+      G.rotateShape(s, v); break;
+    }
+    case 'rot90': G.rotateShape(s, 90); break;
+    case 'close': s.closed = true; break;
+    case 'open': s.closed = false; if (s.width == null) s.width = 0.1; break;
+    default: store.undoStack.pop(); return;
+  }
+  commit();
+}
+
+export { zoomFit };

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PerfectGarden – Gartenplaner</title>
+  <meta name="description" content="Gartenplaner im Browser: wie im 2D-CAD zeichnen, Grundriss-PDF hinterlegen, Materialien zuordnen und Einkaufsliste berechnen.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231e7b4f'/%3E%3Cpath d='M9 23c0-8 6-13 15-14-1 9-6 15-14 15' fill='%23b9e4a8'/%3E%3Cpath d='M9 24c3-5 6-8 11-11' stroke='%231e7b4f' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="30" height="30"><rect width="32" height="32" rx="8" fill="#1e7b4f"/><path d="M9 23c0-8 6-13 15-14-1 9-6 15-14 15" fill="#b9e4a8"/><path d="M9 24c3-5 6-8 11-11" stroke="#1e7b4f" stroke-width="1.6" fill="none"/></svg>
+    <span>Perfect<b>Garden</b></span>
+  </div>
+  <input id="projectName" class="project-name" value="Mein Garten" title="Projektname" spellcheck="false">
+  <span id="saveState" class="save-state"></span>
+  <nav class="tabs">
+    <button data-view="plan" class="active">Plan</button>
+    <button data-view="materials">Materialien</button>
+    <button data-view="shopping">Einkaufsliste</button>
+  </nav>
+  <div class="actions">
+    <button id="btnUndo" class="icon-btn" title="Rückgängig (Strg+Z)"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+    <button id="btnRedo" class="icon-btn" title="Wiederholen (Strg+Y)"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+    <div class="seg" id="modeSeg" title="Darstellung">
+      <button data-mode="plan" class="active">Plan</button>
+      <button data-mode="present">Präsentation</button>
+    </div>
+    <button id="btnImport" class="btn"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 18v-6M9 15l3-3 3 3"/></svg>Grundriss laden</button>
+    <details class="menu" id="fileMenu">
+      <summary class="btn">Datei <svg viewBox="0 0 24 24" class="chev"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="menu-pop">
+        <button data-file="new">Neues Projekt</button>
+        <button data-file="open">Projekt öffnen … <kbd>Strg+O</kbd></button>
+        <button data-file="save">Projekt speichern <kbd>Strg+S</kbd></button>
+        <button data-file="demo">Beispielgarten laden</button>
+        <hr>
+        <button data-file="plan">Grundriss (PDF/Bild) laden …</button>
+        <hr>
+        <button data-file="png">Plan als PNG exportieren</button>
+        <button data-file="svg">Plan als SVG exportieren</button>
+      </div>
+    </details>
+    <button id="btnHelp" class="icon-btn" title="Hilfe & Tastenkürzel"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg></button>
+  </div>
+</header>
+
+<main>
+  <!-- ===================== PLAN ===================== -->
+  <section class="view active" id="view-plan">
+    <aside class="sidebar left">
+      <div class="panel">
+        <h4>Werkzeuge</h4>
+        <div class="tools" id="tools">
+          <button data-tool="select" title="Auswahl / Bearbeiten (V)"><svg viewBox="0 0 24 24"><path d="m5 3 14 8-6 1.5L10 19z"/></svg><span>Auswahl</span><kbd>V</kbd></button>
+          <button data-tool="line" title="Linie / Polylinie (L)"><svg viewBox="0 0 24 24"><path d="M4 18 10 8l5 6 5-9"/><circle cx="4" cy="18" r="1.6"/><circle cx="20" cy="5" r="1.6"/></svg><span>Linie</span><kbd>L</kbd></button>
+          <button data-tool="poly" title="Fläche / Polygon (P)"><svg viewBox="0 0 24 24"><path d="M4 8 11 4l9 5-3 10H6z" fill="currentColor" fill-opacity=".15"/></svg><span>Fläche</span><kbd>P</kbd></button>
+          <button data-tool="rect" title="Rechteck (R)"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1" fill="currentColor" fill-opacity=".15"/></svg><span>Rechteck</span><kbd>R</kbd></button>
+          <button data-tool="circle" title="Kreis (C)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor" fill-opacity=".15"/><path d="M12 12h8" stroke-dasharray="2 2"/></svg><span>Kreis</span><kbd>C</kbd></button>
+          <button data-tool="free" title="Freihand / Freiform (F)"><svg viewBox="0 0 24 24"><path d="M5 15c2-6 6-9 9-7s-2 6 1 8 4-3 4-6" /></svg><span>Freihand</span><kbd>F</kbd></button>
+          <button data-tool="tree" title="Baum / Strauch (B)"><svg viewBox="0 0 24 24"><circle cx="12" cy="11" r="7" fill="currentColor" fill-opacity=".15"/><path d="M12 11v10M9 14l3-3 3 3"/></svg><span>Pflanze</span><kbd>B</kbd></button>
+          <button data-tool="dim" title="Bemaßung (D)"><svg viewBox="0 0 24 24"><path d="M4 16h16M4 12v8M20 12v8M7 8h10"/><path d="M9 6l-2 2 2 2M15 6l2 2-2 2"/></svg><span>Maß</span><kbd>D</kbd></button>
+        </div>
+      </div>
+      <div class="panel palette-panel">
+        <h4>Material für neue Formen <small title="Doppelklick weist das Material der Auswahl zu">ⓘ</small></h4>
+        <div id="palette" class="palette"></div>
+      </div>
+      <div class="panel grow">
+        <h4>Objekte <span id="objCount"></span></h4>
+        <ul id="objList" class="objlist"></ul>
+      </div>
+    </aside>
+
+    <div class="stage" id="stage">
+      <svg id="canvas" tabindex="0"></svg>
+      <div class="zoombox">
+        <button id="zoomIn" title="Vergrößern">+</button>
+        <button id="zoomOut" title="Verkleinern">−</button>
+        <button id="zoomFit" title="Alles zeigen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      </div>
+      <div class="dropzone">PDF, Bild oder Projektdatei hier ablegen</div>
+      <div class="cmdbar">
+        <div id="hint" class="hint"></div>
+        <div class="cmdrow">
+          <label class="cmdline"><span>›</span><input id="cmd" autocomplete="off" spellcheck="false" placeholder="Maß eingeben: 4.5 · 4x3 · 5<90 · @2;1 · Enter"></label>
+          <div class="toggles">
+            <button data-toggle="snapGrid" title="Rasterfang (F9)">Raster</button>
+            <button data-toggle="snapObj" title="Objektfang (F3)">Fang</button>
+            <button data-toggle="ortho" title="Ortho 0°/45°/90° (F8, oder Shift halten)">Ortho</button>
+            <button data-toggle="showDims" title="Alle Kantenmaße anzeigen">Maße</button>
+          </div>
+          <div id="coords" class="coords"></div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="sidebar right" id="props"></aside>
+  </section>
+
+  <!-- ===================== MATERIALIEN ===================== -->
+  <section class="view" id="view-materials">
+    <div class="page">
+      <div class="page-head">
+        <div><h2>Materialien &amp; Umrechnung</h2><p class="muted">Dichte, Verdichtung, Gebinde und Preise bestimmen die Einkaufsliste. Alle Werte sind editierbar.</p></div>
+        <div class="btnrow"><button class="btn" data-act="reset">Standard wiederherstellen</button><button class="btn primary" data-act="add">+ Material</button></div>
+      </div>
+      <div class="card scroll-x"><table id="matTable" class="mat-table"></table></div>
+      <datalist id="unitList"><option value="t"><option value="m³"><option value="Sack"><option value="Big Bag"><option value="m²"><option value="m"><option value="Stk"><option value="kg"></datalist>
+      <datalist id="catList"></datalist>
+      <div class="grid2">
+        <div class="card" id="converter"></div>
+        <div class="card info">
+          <h3>So wird gerechnet</h3>
+          <dl>
+            <dt>Volumen eingebaut</dt><dd>Fläche × Dicke der Schicht – das fertige, verdichtete Volumen.</dd>
+            <dt>Verdichtungsfaktor</dt><dd>Wie viel <b>loses</b> Material für 1 m³ eingebautes Volumen nötig ist. Schotter 0/32 ≈ 1,25–1,35, Splitt ≈ 1,1–1,2, Mutterboden ≈ 1,2, Beton = 1,0.</dd>
+            <dt>Dichte (Schüttdichte)</dt><dd>Gewicht pro m³ des losen Materials in t/m³ – so wie es geliefert wird. Kies ≈ 1,5–1,6, Schotter ≈ 1,6–1,8, Sand ≈ 1,4–1,6, Mulch ≈ 0,25–0,35.</dd>
+            <dt>Gewicht</dt><dd>Volumen lose × Dichte. Bei Belägen (Pflaster, Platten) wird das Gewicht aus Fläche × Dicke × Rohdichte geschätzt.</dd>
+            <dt>Gebinde</dt><dd>Bei Bestelleinheit „Sack“ / „Big Bag“: loses Volumen ÷ Gebindegröße, aufgerundet.</dd>
+            <dt>Faktor</dt><dd>Bei Flächen- und Längenmaterialien: Stück pro m² bzw. m (z. B. 2,78 Platten 60×60 je m², 3 Heckenpflanzen je m).</dd>
+            <dt>Verschnitt</dt><dd>Prozentualer Aufschlag auf die Bestellmenge.</dd>
+          </dl>
+          <p class="muted tiny">Richtwerte – die genauen Werte stehen im Datenblatt deines Lieferanten.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== EINKAUFSLISTE ===================== -->
+  <section class="view" id="view-shopping">
+    <div class="page">
+      <div class="page-head">
+        <div><h2>Einkaufsliste</h2><p class="muted">Automatisch berechnet aus allen Flächen, Linien und Pflanzen mit ihren Schichten.</p></div>
+        <div class="btnrow"><button class="btn" id="shopCsv">CSV / Excel</button><button class="btn primary" id="shopPrint">Drucken / PDF</button></div>
+      </div>
+      <div id="shopKpis" class="kpis"></div>
+      <div class="card scroll-x"><table id="shopTable" class="data-table"></table></div>
+      <div class="card" id="shopExcav"></div>
+      <div class="card scroll-x"><h3>Details je Objekt und Schicht</h3><table id="shopDetail" class="data-table compact"></table></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg"></dialog>
+<div id="toast" class="toast"></div>
+<input type="file" id="fileProject" accept=".json,application/json" hidden>
+<input type="file" id="filePlan" accept="application/pdf,image/*" hidden>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

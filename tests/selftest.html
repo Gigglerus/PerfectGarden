@@ -1,0 +1,85 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0">
+<iframe id="f" src="../index.html" style="width:1500px;height:900px;border:0"></iframe>
+<pre id="out">running</pre>
+<script>
+const out = [];
+const log = (...a) => out.push(a.join(' '));
+const f = document.getElementById('f');
+f.onload = () => setTimeout(run, 800);
+async function run() {
+  const w = f.contentWindow, d = f.contentDocument;
+  w.addEventListener('error', e => log('ERR', e.message));
+  try {
+    const { store } = w.__pg;
+    log('loaded shapes', store.project.shapes.length);
+    const svg = d.getElementById('canvas');
+    const r = svg.getBoundingClientRect();
+    const v = store.project.view; v.s = 30; v.ox = 100; v.oy = 600;
+    const at = (x, y) => ({ clientX: r.left + 100 + x * 30, clientY: r.top + 600 - y * 30 });
+    const click = (x, y, extra = {}) => {
+      const o = { bubbles: true, button: 0, pointerId: 1, ...at(x, y), ...extra };
+      svg.dispatchEvent(new w.PointerEvent('pointermove', o));
+      svg.dispatchEvent(new w.PointerEvent('pointerdown', o));
+      svg.dispatchEvent(new w.PointerEvent('pointerup', o));
+    };
+    const key = (k, target = w) => target.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true }));
+    const cmd = d.getElementById('cmd');
+    const type = t => { cmd.value = t; key('Enter', cmd); };
+    // Haus als Rechteck per Maßeingabe
+    store.activeMaterial = 'haus';
+    key('r'); click(2, 2); svg.dispatchEvent(new w.PointerEvent('pointermove', { bubbles: true, ...at(5, 5) })); type('10x8');
+    let s = store.project.shapes.at(-1); log('rect', s.type, s.rect, JSON.stringify(s.points));
+    // Terrasse als Polygon über Eingaben
+    store.activeMaterial = 'pflaster';
+    key('p'); type('12;2'); svg.dispatchEvent(new w.PointerEvent('pointermove', { bubbles: true, ...at(20, 2) })); type('5'); type('4<90'); type('@-5;0'); type('');
+    s = store.project.shapes.at(-1); log('poly', s.closed, s.points.length, 'area', w.eval ? '' : '', JSON.stringify(s.points));
+    // Kreis
+    store.activeMaterial = 'wasser';
+    key('Escape'); key('c'); click(20, 12); type('d3');
+    s = store.project.shapes.at(-1); log('circle r', s.r);
+    // Linie verbinden
+    store.activeMaterial = 'rasenkante';
+    key('Escape'); key('l'); click(0, 0); click(0, 10); key('Enter');
+    key('l'); click(0, 10); click(8, 12); key('Enter');
+    log('lines', store.project.shapes.filter(x => x.type === 'poly' && !x.closed).map(x => x.points.length).join(','));
+    // Baum
+    key('Escape'); key('b'); click(25, 8);
+    // Bemaßung
+    key('Escape'); key('d'); click(2, 2); click(12, 2);
+    key('Escape');
+    // Schicht hinzufügen auf Terrasse
+    const terr = store.project.shapes.find(x => x.layers?.[0]?.materialId === 'pflaster');
+    store.select(terr.id);
+    d.querySelector('[data-act="ladd"]').click();
+    d.querySelector('[data-act="ladd"]').click();
+    log('terr layers', JSON.stringify(terr.layers));
+    terr.excavate = true;
+    // Kantenlänge ändern
+    const inp = d.querySelector('[data-k="edge.0"]'); inp.value = '6'; inp.dispatchEvent(new w.Event('change', { bubbles: true }));
+    log('after edge', JSON.stringify(terr.points));
+    // Undo
+    store.undo(); log('undo edge', JSON.stringify(terr.points), JSON.stringify(store.selected()?.points));
+    store.redo();
+    // Präsentation
+    store.project.settings.mode = 'present';
+    d.querySelector('[data-mode="present"]').click();
+    // Einkaufsliste
+    d.querySelector('[data-view="shopping"]').click();
+    log('shop rows', d.querySelectorAll('#shopTable tbody tr').length);
+    log('shop', [...d.querySelectorAll('#shopTable tbody tr')].map(tr => [...tr.cells].map(c => c.textContent.trim().replace(/\s+/g,' ')).join(' | ')).join('\n'));
+    log('kpis', d.getElementById('shopKpis').textContent.replace(/\s+/g, ' '));
+    log('excav', d.getElementById('shopExcav').textContent.replace(/\s+/g, ' ').slice(0, 200));
+    d.querySelector('[data-view="materials"]').click();
+    log('mat rows', d.querySelectorAll('#matTable tbody tr').length, 'conv', d.getElementById('convOut').textContent.replace(/\s+/g, ' '));
+    d.querySelector('[data-view="plan"]').click();
+    store.select(null);
+    if (location.hash === '#plan') {
+      d.querySelector('[data-mode="plan"]').click();
+      store.select(terr.id);
+      const el = d.elementFromPoint(1430, 27); log('at1430', el?.outerHTML?.slice(0, 200));
+    }
+    log('labels', d.getElementById('pg-labels').childElementCount, 'shapesSvg', d.getElementById('pg-shapes').childElementCount, 'defs', d.getElementById('pg-defs').childElementCount);
+  } catch (e) { log('EXC', e.message, e.stack); }
+  document.getElementById('out').textContent = out.join('\n');
+}
+</script>
