@@ -1,10 +1,11 @@
 // Eigenschaften-Panel (rechts) für ausgewählte Form bzw. Projekt
 import { store } from './state.js';
 import * as G from './geometry.js';
-import { layerQuantity, CALC } from './materials.js';
+import { layerQuantity, CALC, ROOFS } from './materials.js';
+import { LEVELS, levelOf, levelById, isShown } from './levels.js';
 import { shapeGeo } from './shopping.js';
 import { esc, toast } from './ui.js';
-import { setTool, duplicateSelected, deleteSelected, zoomFit } from './editor.js';
+import { setTool, duplicateSelected, deleteSelected, zoomFit, roofOf } from './editor.js';
 
 let el, actions = {};
 
@@ -75,6 +76,9 @@ function shapePanel(s) {
   const m = store.mat(s.layers?.[0]?.materialId);
   const closed = G.isClosed(s);
   let h = `<div class="props-head"><span class="sw big"></span><div><small>${TYPE(s)}</small>${inp('name', s.name || '', `placeholder="${esc(m?.name || 'Name')}"`)}</div></div>`;
+  const lv = levelById(levelOf(s));
+  h += `<section><div class="kv"><label>Ebene</label><select data-k="level">${LEVELS.map((l, i) => `<option value="${l.id}"${l.id === lv.id ? ' selected' : ''}>${i + 1}. ${esc(l.name)}</option>`).join('')}</select></div>`
+    + (!lv.shop && s.type !== 'dim' ? `<p class="muted tiny level-note">Bestand – wird nicht in die Einkaufsliste übernommen.</p>` : '') + `</section>`;
 
   // Maße
   h += `<section><h5>Maße</h5><div class="kv">`;
@@ -122,6 +126,7 @@ function shapePanel(s) {
       <label>Farbe</label><div class="color-row"><input type="color" data-k="color" value="${esc(s.color || m?.color || '#9e9e9e')}">${s.color ? '<button class="btn sm ghost" data-act="colreset">Materialfarbe</button>' : '<small class="muted">Materialfarbe</small>'}</div>
       <label>Deckkraft</label><input type="range" min="0.1" max="1" step="0.05" data-k="opacity" value="${s.opacity ?? 1}">
     </div>`;
+    if (s.type === 'poly' && m?.pattern === 'roof') h += `<div class="kv"><label>Dachform</label><select data-k="roof">${Object.entries(ROOFS).map(([k, v]) => `<option value="${k}"${k === roofOf(s) ? ' selected' : ''}>${v}</option>`).join('')}</select></div><p class="muted tiny">First und Dachflächen werden bei rechteckigen Gebäuden gezeichnet.</p>`;
     if (s.type === 'poly') h += `<label class="check"><input type="checkbox" data-k="smooth" ${s.smooth ? 'checked' : ''}> Kanten glätten (organische Form)</label>`;
     h += `</section>`;
 
@@ -157,7 +162,7 @@ function shapePanel(s) {
 function statsHTML() {
   const by = new Map();
   for (const s of store.project.shapes) {
-    if (!G.isClosed(s) || s.hidden) continue;
+    if (!G.isClosed(s) || !isShown(s) || levelOf(s) === 'grundstueck') continue;
     const m = store.mat(s.layers?.[0]?.materialId);
     if (!m) continue;
     by.set(m, (by.get(m) || 0) + G.shapeArea(s));
@@ -171,8 +176,9 @@ function projectPanel() {
   let h = `<div class="props-head"><span class="logo-sw">🌿</span><div><small>Projekt</small><b>${esc(p.name)}</b></div></div>`;
   h += `<section><h5>Flächenübersicht</h5><div data-live="stats"></div></section>`;
   h += `<section><h5>Raster</h5><div class="kv">
-    <label>Rasterweite</label><select data-k="set.grid">${[0.05, 0.1, 0.25, 0.5, 1, 2].map(g => `<option value="${g}"${g === st.grid ? ' selected' : ''}>${G.fmt(g, g < 0.1 ? 2 : g < 1 ? 2 : 0)} m</option>`).join('')}</select>
-  </div><label class="check"><input type="checkbox" data-k="set.showGrid" ${st.showGrid ? 'checked' : ''}> Raster anzeigen</label></section>`;
+    <label>Rasterweite</label><select data-k="set.grid">${[0.05, 0.1, 0.25, 0.5, 1, 2, 5].map(g => `<option value="${g}"${g === st.grid ? ' selected' : ''}>${G.fmt(g, g < 1 ? 2 : 0)} m</option>`).join('')}</select>
+  </div><label class="check"><input type="checkbox" data-k="set.gridAuto" ${st.gridAuto ? 'checked' : ''}> Automatisch an Grundstücksgröße anpassen</label>
+  <label class="check"><input type="checkbox" data-k="set.showGrid" ${st.showGrid ? 'checked' : ''}> Raster anzeigen</label></section>`;
   h += `<section><h5>Grundriss / Hintergrund</h5>`;
   if (bg) {
     h += `<p class="muted tiny">${esc(bg.name || 'Plan')}${bg.calibrated ? ' · kalibriert ✓' : ' · <b class="warn">nicht kalibriert</b>'}</p>
@@ -191,8 +197,8 @@ function projectPanel() {
   }
   h += `</section>`;
   h += `<section class="tips"><h5>Schnellstart</h5><ol>
-    <li>Grundriss laden und mit einer bekannten Strecke kalibrieren.</li>
-    <li>Links ein Material wählen, dann Fläche (P), Rechteck (R), Kreis (C) oder Freihand (F) zeichnen.</li>
+    <li>Den <b>Planungsassistent</b> (Datei-Menü) starten oder den Grundriss laden und kalibrieren.</li>
+    <li>Links die <b>Ebene</b> wählen (Grundstück → Gebäude → Untergrund → Neue Untergründe → Pflanzen → Bauten), dann ein Material, dann Fläche (P), Rechteck (R), Kreis (C) oder Freihand (F) zeichnen.</li>
     <li>Maße direkt tippen: <code>4.5</code> Enter, <code>4x3</code>, <code>5&lt;90</code>, <code>@2;1</code></li>
     <li>Rechts Schichten mit Dicke festlegen – die Einkaufsliste rechnet automatisch.</li>
   </ol></section>`;
@@ -209,6 +215,8 @@ function onChange(e, live = false) {
     if (k.startsWith('set.')) {
       const key = k.slice(4);
       p.settings[key] = key === 'grid' ? +val : val;
+      if (key === 'grid') p.settings.gridAuto = false;
+      if (key === 'gridAuto' && val) actions.autoGrid?.();
       store.emit('settings');
       store.changed();
       return;
@@ -230,6 +238,8 @@ function onChange(e, live = false) {
     const [a, b, c] = k.split('.');
     switch (a) {
       case 'name': s.name = val.trim(); break;
+      case 'level': s.level = val; p.settings.levelHidden[val] = false; store.emit('settings'); break;
+      case 'roof': s.roof = val; break;
       case 'color': s.color = val; break;
       case 'opacity': s.opacity = +val; break;
       case 'smooth': s.smooth = val; if (val) s.rect = false; break;

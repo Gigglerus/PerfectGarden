@@ -8,6 +8,16 @@ Gartenplanung wie in einem 2D-CAD-Programm: Maße eintippen, Punkte fangen und v
 
 ## Funktionen
 
+- **Planungsassistent** beim Start und bei „Neues Projekt“:
+  1. Grundriss aus PDF/Bild laden **oder** die Fläche frei zeichnen
+  2. Grundstück anlegen (Rechteck mit Maßen oder selbst/im Plan nachzeichnen) und den vorhandenen Untergrund festlegen (Rasen, Wiese, Erde, Kies, Pflaster …)
+  3. Bestehende Gebäude auswählen – Wohnhaus, Garage, Carport, Gartenhaus, Wintergarten, Nebengebäude – mit Größe und Dachform (Sattel-, Walm-, Pult-, Flachdach)
+  4. Danach wird die Rasterweite automatisch an die Grundstücksgröße angepasst (≤ 10 m: 0,10 m · ≤ 25 m: 0,25 m · ≤ 60 m: 0,50 m · ≤ 150 m: 1 m)
+- **Ebenen**, jede einzeln ein-/ausblendbar und sperrbar:
+  1. Grundstück · 2. Bestehende Gebäude · 3. Vorhandener Untergrund · 4. Neue Untergründe (Terrassensteine, Wege, Rinnen …) · 5. Pflanzen & Bäume · 6. Bauten & Ausstattung (Hütten, Pools, Bänke …)
+  - Neue Formen landen auf der aktiven Ebene, die Materialpalette zeigt die passenden Materialien.
+  - Ebenen 1–3 sind Bestand und werden nicht in die Einkaufsliste gerechnet.
+  - Gezeichnet wird so, dass nichts verdeckt wird: Grundstück → Untergrund → neue Beläge → Gebäude → Bauten → Pflanzen.
 - **CAD-Zeichnen**: Linie/Polylinie, Fläche (Polygon), Rechteck, Kreis, Freihand (geglättete Freiform), Bäume/Sträucher, Bemaßung
 - **Maßeingabe** über die Befehlszeile: `4.5` (Länge in Mausrichtung), `5<90` (Länge<Winkel), `@2;1.5` (relativ), `10;5` (absolut), `4x3` (Rechteck), `d3` (Kreisdurchmesser), `450cm`
 - **Fang**: Endpunkte □, Mittelpunkte △, Kanten ×, Kreismittelpunkte ○, Raster. Dazu Ortho 0°/45°/90° (F8 oder Shift halten)
@@ -60,5 +70,7 @@ js/pdfimport.js       PDF/Bild-Import
 js/state.js           Projektzustand, Undo/Redo
 js/storage.js         Autosave (IndexedDB), Datei-Helfer
 js/demo.js            Beispielgarten
-tests/                Browser-Selbsttests (selftest.html, pdftest.html)
+js/levels.js          Ebenen, Sichtbarkeit, Rasterweite
+js/wizard.js          Planungsassistent
+tests/                Browser-Selbsttests (selftest.html, pdftest.html)  – index.html?nowizard überspringt den Assistenten
 ```

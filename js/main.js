@@ -1,4 +1,6 @@
-import { store, newProject, migrate } from './state.js';
+import { store, newProject, migrate, newShape } from './state.js';
+import { LEVELS, levelById, levelOf, levelVisible, levelLocked, gridFor } from './levels.js';
+import { runWizard } from './wizard.js';
 import * as G from './geometry.js';
 import { initEditor, setTool, render, zoomFit, zoomBy, toggleSetting, exportSVGString, exportPNG, ed } from './editor.js';
 import { initProps, render as renderProps } from './props.js';
@@ -25,9 +27,19 @@ function showView(v) {
 }
 
 // ---------- Palette ----------
+function paletteMaterials() {
+  const st = store.project.settings, lv = levelById(st.activeLevel);
+  const all = store.project.materials;
+  if (st.palAll) return all;
+  const own = all.filter(m => lv.cats.includes(m.category));
+  return own.length ? own.sort((a, b) => lv.cats.indexOf(a.category) - lv.cats.indexOf(b.category)) : all;
+}
+
 function renderPalette() {
   const groups = {};
-  for (const m of store.project.materials) (groups[m.category || 'Sonstiges'] ||= []).push(m);
+  for (const m of paletteMaterials()) (groups[m.category || 'Sonstiges'] ||= []).push(m);
+  $('#palLevel').textContent = store.project.settings.palAll ? 'alle' : levelById(store.project.settings.activeLevel).name;
+  $('#palAll').checked = !!store.project.settings.palAll;
   $('#palette').innerHTML = Object.entries(groups).map(([g, ms]) => `<div class="pal-group"><small>${esc(g)}</small><div class="pal-items">${ms.map(m => {
     const id = patternId(m.pattern, m.color) + '-pal';
     return `<button class="pal${m.id === store.activeMaterial ? ' active' : ''}" data-mat="${m.id}" title="${esc(m.name)}">
@@ -43,11 +55,46 @@ const ICON = {
   lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
   unlock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg>',
 };
+function renderLevels() {
+  const st = store.project.settings;
+  const counts = {};
+  for (const s of store.project.shapes) counts[levelOf(s)] = (counts[levelOf(s)] || 0) + 1;
+  $('#levelList').innerHTML = LEVELS.map((l, i) => {
+    const vis = levelVisible(l.id), lock = levelLocked(l.id);
+    return `<li class="${l.id === st.activeLevel ? 'active' : ''}${vis ? '' : ' hid'}" data-level="${l.id}" title="${esc(l.name)}: ${esc(l.desc)}${l.shop ? '' : ' (Bestand, nicht in der Einkaufsliste)'} – klicken = Ebene zum Zeichnen wählen">
+      <span class="lv-num" style="--c:${l.color}">${i + 1}</span>
+      <span class="nm">${esc(l.name)}</span>
+      <span class="cnt">${counts[l.id] || ''}</span>
+      <button class="icon-btn${vis ? '' : ' on'}" data-lo="vis" title="${vis ? 'Ebene ausblenden' : 'Ebene einblenden'}">${vis ? ICON.eye : ICON.eyeOff}</button>
+      <button class="icon-btn${lock ? ' on' : ''}" data-lo="lock" title="${lock ? 'Ebene entsperren' : 'Ebene sperren'}">${lock ? ICON.lock : ICON.unlock}</button></li>`;
+  }).join('');
+}
+
+function setActiveLevel(id) {
+  const st = store.project.settings;
+  st.activeLevel = id;
+  st.levelHidden[id] = false;
+  const lv = levelById(id);
+  const cur = store.mat(store.activeMaterial);
+  if (!st.palAll && (!cur || !lv.cats.includes(cur.category)) && store.mat(lv.mat)) store.activeMaterial = lv.mat;
+  store.emit('settings');
+  renderPalette();
+  render();
+}
+
 function renderObjects() {
+  renderLevels();
   const shapes = store.project.shapes;
   $('#objCount').textContent = shapes.length ? `(${shapes.length})` : '';
   if (!shapes.length) { $('#objList').innerHTML = '<li class="empty">Noch nichts gezeichnet</li>'; return; }
-  $('#objList').innerHTML = shapes.slice().reverse().map(s => {
+  $('#objList').innerHTML = LEVELS.slice().reverse().map(l => {
+    const list = shapes.filter(s => levelOf(s) === l.id);
+    return list.length ? `<li class="grp${levelVisible(l.id) ? '' : ' hid'}"><span style="background:${l.color}"></span>${esc(l.name)}</li>` + list.slice().reverse().map(objRow).join('') : '';
+  }).join('');
+}
+
+function objRow(s) {
+  {
     const m = store.mat(s.layers?.[0]?.materialId);
     const meas = s.type === 'dim' ? `${G.fmt(G.shapeLength(s))} m` : G.isClosed(s) ? `${G.fmt(G.shapeArea(s), 1)} m²` : `${G.fmt(G.shapeLength(s), 1)} m`;
     const name = s.name || (s.type === 'dim' ? 'Bemaßung' : m?.name || 'Objekt');
@@ -56,7 +103,51 @@ function renderObjects() {
       <span class="nm">${esc(name)}</span><span class="ms">${meas}</span>
       <button class="icon-btn${s.hidden ? ' on' : ''}" data-o="vis" title="${s.hidden ? 'Einblenden' : 'Ausblenden'}">${s.hidden ? ICON.eyeOff : ICON.eye}</button>
       <button class="icon-btn${s.locked ? ' on' : ''}" data-o="lock" title="${s.locked ? 'Entsperren' : 'Sperren'}">${s.locked ? ICON.lock : ICON.unlock}</button></li>`;
-  }).join('');
+  }
+}
+
+// ---------- Raster passend zum Grundstück ----------
+function autoGrid(force = false) {
+  const p = store.project, st = p.settings;
+  if (!st.gridAuto && !force) return;
+  const plots = p.shapes.filter(s => levelOf(s) === 'grundstueck' && s.type !== 'dim');
+  let size = 0;
+  if (plots.length) {
+    const b = plots.map(G.shapeBBox).reduce((a, c) => ({ minX: Math.min(a.minX, c.minX), minY: Math.min(a.minY, c.minY), maxX: Math.max(a.maxX, c.maxX), maxY: Math.max(a.maxY, c.maxY) }));
+    size = Math.max(b.maxX - b.minX, b.maxY - b.minY);
+  } else if (p.background) size = Math.max(p.background.width, p.background.height);
+  if (!size) return;
+  const g = gridFor(size);
+  st.gridAuto = true;
+  if (g !== st.grid) {
+    st.grid = g;
+    toast(`Rasterweite an das Grundstück angepasst: ${G.fmt(g, g < 1 ? 2 : 0)} m`, 'ok');
+  }
+  store.emit('settings');
+  render();
+  renderProps();
+}
+
+// Wenn die Grundstücksgrenze fertig ist: Raster anpassen, vorgemerkten Bestand anlegen
+function onPlot(plot) {
+  const st = store.project.settings;
+  autoGrid();
+  if (st.pendingBase && store.mat(st.pendingBase) && plot.type === 'poly') {
+    const m = store.mat(st.pendingBase);
+    store.project.shapes.push(newShape({ type: 'poly', closed: true, smooth: plot.smooth, rect: plot.rect, level: 'untergrund', name: 'Bestand: ' + m.name,
+      points: plot.points.map(q => ({ ...q })), layers: [{ materialId: m.id, thickness: 0 }] }));
+    st.pendingBase = null;
+    store.changed();
+    toast(`Grundstück angelegt – vorhandener Untergrund „${m.name}“ eingetragen`, 'ok');
+  }
+}
+
+// ---------- Hinweisleiste ----------
+function showGuide(html) {
+  const g = $('#guide');
+  if (!html) { g.hidden = true; return; }
+  g.querySelector('.guide-body').innerHTML = html;
+  g.hidden = false;
 }
 
 // ---------- Projekt-Dateien ----------
@@ -75,8 +166,12 @@ function fileBase() { return (store.project.name || 'garten').replace(/[^\wäö�
 
 async function newFile() {
   if (store.project.shapes.length && !(await confirmDlg('Neues Projekt', 'Das aktuelle Projekt wird verworfen (vorher ggf. speichern). Fortfahren?', 'Neues Projekt'))) return;
-  store.load(newProject());
-  zoomFit();
+  startWizard();
+}
+
+function startWizard() {
+  showGuide(null);
+  return runWizard({ importPlanFile, loadDemo: () => { store.load(demoProject()); zoomFit(); }, autoGrid, zoomFit, setTool, showGuide, render });
 }
 
 async function loadDemo() {
@@ -104,7 +199,7 @@ async function openFile(file) {
 }
 
 // ---------- Grundriss-Import ----------
-async function importPlanFile(file) {
+async function importPlanFile(file, { wizard = false } = {}) {
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
   let src, mmW = null, pxW, pxH;
   try {
@@ -114,7 +209,7 @@ async function importPlanFile(file) {
       let page = 1;
       if (doc.numPages > 1) {
         const r = await dialog({ title: 'Seite wählen', body: `<p>Das PDF hat ${doc.numPages} Seiten.</p><label class="field"><span>Seite</span><input name="page" type="number" min="1" max="${doc.numPages}" value="1"></label>`, buttons: [{ label: 'Weiter', value: true, primary: true }, { label: 'Abbrechen', value: false }] });
-        if (r.value !== true) return;
+        if (r.value !== true) return { ok: false };
         page = Math.min(doc.numPages, Math.max(1, parseInt(r.data.page, 10) || 1));
       }
       const pg = await renderPdfPage(doc, page);
@@ -126,7 +221,7 @@ async function importPlanFile(file) {
   } catch (e) {
     console.error(e);
     toast('Import fehlgeschlagen: ' + (e.message || e), 'warn');
-    return;
+    return { ok: false };
   }
   const paper = mmW ? `<p class="muted">Papierformat: ${G.fmt(mmW, 0)} mm breit. Ist der Maßstab bekannt (z. B. 1:100 bei einem Lageplan), wird der Plan sofort in echter Größe eingesetzt.</p>` : '';
   const r = await dialog({
@@ -137,10 +232,10 @@ async function importPlanFile(file) {
         <label class="check"><input type="radio" name="mode" value="width" ${mmW ? '' : 'checked'}> Breite des Plans in Metern: <input name="width" value="20" class="tiny-in" inputmode="decimal"></label>
       </div>
       <p class="muted tiny">Danach kannst du jederzeit mit „Maßstab kalibrieren“ zwei Punkte einer bekannten Strecke anklicken (z. B. eine Hauswand) und die echte Länge eingeben – das ist am genauesten.</p>
-      <label class="check"><input type="checkbox" name="calib" ${mmW ? '' : 'checked'}> Direkt im Anschluss kalibrieren</label>`,
+      <label class="check"><input type="checkbox" name="calib" ${mmW ? '' : 'checked'}> ${wizard ? 'Nach dem Assistenten' : 'Direkt im Anschluss'} kalibrieren</label>`,
     buttons: [{ label: 'Einsetzen', value: true, primary: true }, { label: 'Abbrechen', value: false }],
   });
-  if (r.value !== true) return;
+  if (r.value !== true) return { ok: false };
   const mode = r.data.mode || 'width';
   let widthM;
   if (mode === 'scale' && mmW) widthM = (mmW / 1000) * (G.parseNum(r.data.scale) || 100);
@@ -150,10 +245,13 @@ async function importPlanFile(file) {
   store.project.background = { src, name: file.name, x: 0, y: -heightM, width: widthM, height: heightM, opacity: 0.6, visible: true, locked: true, calibrated: mode === 'scale' };
   store.lastBgSrc = src;
   store.changed();
+  if (wizard) return { ok: true, calib: !!r.data.calib };
+  if (!store.project.shapes.some(s => levelOf(s) === 'grundstueck')) autoGrid();
   renderProps();
   zoomFit();
   toast('Grundriss eingesetzt', 'ok');
   if (r.data.calib) { setTool('calib'); toast('Kalibrieren: zwei Punkte einer bekannten Strecke anklicken'); }
+  return { ok: true, calib: !!r.data.calib };
 }
 
 function importPlan() { $('#filePlan').click(); }
@@ -213,7 +311,7 @@ function init() {
     svgEl: $('#canvas'), cmdEl: $('#cmd'), hint: $('#hint'), coords: $('#coords'),
     toolChanged: t => $$('#tools button').forEach(b => b.classList.toggle('active', b.dataset.tool === t)),
   });
-  initProps($('#props'), { importPlan });
+  initProps($('#props'), { importPlan, autoGrid: () => autoGrid(true) });
   initMaterials($('#view-materials'));
 
   $$('.tabs button').forEach(b => b.addEventListener('click', () => showView(b.dataset.view)));
@@ -234,10 +332,30 @@ function init() {
       toast(`„${m.name}“ zugewiesen`);
     }
   });
+  $('#levelList').addEventListener('click', e => {
+    const li = e.target.closest('li[data-level]');
+    if (!li) return;
+    const id = li.dataset.level, st = store.project.settings;
+    const o = e.target.closest('[data-lo]')?.dataset.lo;
+    if (o === 'vis') {
+      st.levelHidden[id] = levelVisible(id);
+      const sel = store.selected();
+      if (sel && levelOf(sel) === id && st.levelHidden[id]) store.select(null);
+      store.emit('settings'); renderObjects(); render(); return;
+    }
+    if (o === 'lock') {
+      st.levelLocked[id] = !levelLocked(id);
+      store.emit('settings'); renderObjects(); render(); renderProps(); return;
+    }
+    setActiveLevel(id);
+  });
+  $('#palAll').addEventListener('change', e => { store.project.settings.palAll = e.target.checked; store.emit('settings'); renderPalette(); });
+  $('#guide .guide-close').onclick = () => showGuide(null);
   $('#objList').addEventListener('click', e => {
     const li = e.target.closest('li[data-id]');
     if (!li) return;
     const s = store.byId(li.dataset.id);
+    if (!levelVisible(levelOf(s))) { store.project.settings.levelHidden[levelOf(s)] = false; store.emit('settings'); render(); }
     const o = e.target.closest('[data-o]')?.dataset.o;
     if (o === 'vis') { store.checkpoint(); s.hidden = !s.hidden; store.changed(); return; }
     if (o === 'lock') { store.checkpoint(); s.locked = !s.locked; store.changed(); renderProps(); return; }
@@ -261,7 +379,7 @@ function init() {
     const a = e.target.closest('[data-file]')?.dataset.file;
     if (!a) return;
     menu.open = false;
-    ({ new: newFile, open: () => $('#fileProject').click(), save: saveFile, demo: loadDemo, png: () => exportImg('png'), svg: () => exportImg('svg'), plan: importPlan })[a]?.();
+    ({ new: newFile, wizard: newFile, open: () => $('#fileProject').click(), save: saveFile, demo: loadDemo, png: () => exportImg('png'), svg: () => exportImg('svg'), plan: importPlan })[a]?.();
   });
   $('#fileProject').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); });
   $('#filePlan').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importPlanFile(f); });
@@ -295,9 +413,10 @@ function init() {
   store.on('change', () => { renderObjects(); scheduleSave(); if (view === 'shopping') renderShopping($('#view-shopping')); });
   store.on('selection', renderObjects);
   store.on('materials', arg => { if (!arg?.soft) renderPalette(); });
-  store.on('settings', () => { syncToggles(); scheduleSave(); });
+  store.on('settings', () => { syncToggles(); renderLevels(); scheduleSave(); });
+  store.on('plot', onPlot);
   store.on('view', scheduleSave);
-  store.on('loaded', () => { $('#projectName').value = store.project.name; syncToggles(); renderPalette(); });
+  store.on('loaded', () => { $('#projectName').value = store.project.name; syncToggles(); renderPalette(); renderObjects(); });
 
   syncToggles();
   renderPalette();
@@ -310,7 +429,10 @@ function init() {
       store.load(p);
       render();
       toast('Letzter Stand wiederhergestellt');
-    } else zoomFit();
+    } else {
+      zoomFit();
+      if (!/[?&]nowizard/.test(location.search)) startWizard();
+    }
   }).catch(() => zoomFit());
 
   window.__pg = { store, ed };

@@ -3,6 +3,7 @@ import { store, uid } from './state.js';
 import * as G from './geometry.js';
 import { patternId, patternSVG, treeGradient, shade, rng } from './materials.js';
 import { dialog, toast, esc } from './ui.js';
+import { isShown, isEditable, orderedShapes, levelOf, levelById, levelLocked } from './levels.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const FONT = 'Inter, Segoe UI, system-ui, sans-serif';
@@ -105,7 +106,7 @@ function findSnap(p, exclude) {
   if (d?.a) consider(d.a, 'end', 0);
   if (d?.c) consider(d.c, 'center', 0);
   for (const s of store.project.shapes) {
-    if (s.hidden) continue;
+    if (!isShown(s)) continue;
     if (exclude && exclude.id === s.id && exclude.idx == null) continue;
     const ex = exclude && exclude.id === s.id ? exclude.idx : -1;
     if (s.type === 'poly') {
@@ -171,7 +172,7 @@ function hitShape(s, p, tol) {
   if (s.type === 'dim') return G.closestOnSeg(p, s.a, s.b).d < tol * 1.5;
   if (s.type === 'poly') {
     const pts = G.outline(s);
-    if (s.closed && pts.length > 2 && G.pointInPolygon(p, pts)) return true;
+    if (s.closed && pts.length > 2 && interiorHit(s) && G.pointInPolygon(p, pts)) return true;
     const w = s.closed ? 0 : (s.width || 0) / 2;
     const n = pts.length, segs = n - 1 + (s.closed ? 1 : 0);
     for (let i = 0; i < segs; i++) if (G.closestOnSeg(p, pts[i], pts[(i + 1) % n]).d < tol + w) return true;
@@ -179,14 +180,20 @@ function hitShape(s, p, tol) {
   return false;
 }
 
+// Grundstück und vorhandener Untergrund liegen unter allem: von innen nur anklickbar, wenn ihre Ebene aktiv ist
+function interiorHit(s) {
+  const lv = levelOf(s);
+  return !(lv === 'grundstueck' || lv === 'untergrund') || store.project.settings.activeLevel === lv;
+}
+
 function hitTest(p) {
   const tol = 6 / V().s;
-  const shapes = store.project.shapes;
+  const shapes = orderedShapes();
   // Bemaßungen und Linien zuerst (liegen optisch oben / sind schmal)
   for (let pass = 0; pass < 2; pass++)
     for (let i = shapes.length - 1; i >= 0; i--) {
       const s = shapes[i];
-      if (s.hidden || s.locked) continue;
+      if (!isEditable(s)) continue;
       const thin = s.type === 'dim' || (s.type === 'poly' && !s.closed);
       if ((pass === 0) !== thin) continue;
       if (hitShape(s, p, tol)) return s;
@@ -220,8 +227,11 @@ function pickMaterial(kind) {
 
 function addShape(base, kind) {
   const m = pickMaterial(kind);
+  const st = store.project.settings;
+  const level = kind === 'tree' ? 'pflanzen' : st.activeLevel;
+  if (st.levelHidden?.[level]) { st.levelHidden[level] = false; store.emit('settings'); }
   const s = {
-    id: uid(), name: '', hidden: false, locked: false, opacity: 1, color: null, excavate: false,
+    id: uid(), name: '', hidden: false, locked: false, opacity: 1, color: null, excavate: false, level,
     layers: base.type === 'dim' ? [] : [{ materialId: m.id, thickness: m.thickness || 0 }],
     ...base,
   };
@@ -231,6 +241,7 @@ function addShape(base, kind) {
   store.selectedId = s.id;
   store.changed();
   store.emit('selection');
+  if (level === 'grundstueck' && G.isClosed(s)) store.emit('plot', s);
   return s;
 }
 
@@ -255,7 +266,7 @@ function createPath(pts, closed, opts = {}) {
 function tryConnect(pts) {
   const first = pts[0], last = pts[pts.length - 1];
   for (const s of store.project.shapes) {
-    if (s.type !== 'poly' || s.closed || s.hidden || s.locked || s.smooth) continue;
+    if (s.type !== 'poly' || s.closed || !isEditable(s) || s.smooth || levelOf(s) !== store.project.settings.activeLevel) continue;
     const a = s.points[0], b = s.points[s.points.length - 1];
     let merged = null;
     if (same(b, first)) merged = [...s.points, ...pts.slice(1)];
@@ -359,6 +370,8 @@ function onDown(e) {
   if (e.button !== 0) return;
   svg.setPointerCapture(e.pointerId);
   if (ed.tool === 'select') return selectDown(e, raw);
+  const lv = ed.tool === 'tree' ? 'pflanzen' : store.project.settings.activeLevel;
+  if (ed.tool !== 'calib' && levelLocked(lv)) { toast(`Ebene „${levelById(lv).name}“ ist gesperrt – zum Zeichnen links entsperren`, 'warn'); return; }
 
   const d = ed.draft;
   const p = snapPoint(raw, { base: lastPoint() });
@@ -394,7 +407,7 @@ function nearestVertex(s, p) {
 function selectDown(e, raw) {
   const sel = store.selected();
   const sp = S(raw);
-  if (sel && !sel.locked && !sel.hidden) {
+  if (sel && isEditable(sel)) {
     const h = handleAt(sel, sp);
     if (h) {
       if (e.altKey && h.kind === 'vertex') { removeVertex(sel, h.idx); return; }
@@ -524,7 +537,7 @@ function onDbl(e) {
   if (ed.draft && (ed.tool === 'line' || ed.tool === 'poly')) { finishDraft(); return; }
   if (ed.tool !== 'select') return;
   const s = store.selected();
-  if (!s || s.type !== 'poly' || s.locked) return;
+  if (!s || s.type !== 'poly' || !isEditable(s)) return;
   const raw = toWorld(e);
   const pts = s.points, n = pts.length, segs = n - 1 + (s.closed ? 1 : 0);
   let best = -1, bd = 8 / V().s, bp = null;
@@ -572,7 +585,7 @@ function contentBounds() {
   const p = store.project;
   let b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
   const add = o => { b.minX = Math.min(b.minX, o.minX); b.minY = Math.min(b.minY, o.minY); b.maxX = Math.max(b.maxX, o.maxX); b.maxY = Math.max(b.maxY, o.maxY); };
-  for (const s of p.shapes) if (!s.hidden) add(G.shapeBBox(s));
+  for (const s of p.shapes) if (isShown(s)) add(G.shapeBBox(s));
   if (p.background?.visible) { const g = p.background; add({ minX: g.x, minY: g.y, maxX: g.x + g.width, maxY: g.y + g.height }); }
   if (!isFinite(b.minX)) b = { minX: -1, minY: -15, maxX: 20, maxY: 1 };
   return b;
@@ -632,7 +645,7 @@ function onKey(e) {
   if (k === 'F8') { e.preventDefault(); toggleSetting('ortho'); return; }
   if (k === 'F9') { e.preventDefault(); toggleSetting('snapGrid'); return; }
   if (k === 'F3') { e.preventDefault(); toggleSetting('snapObj'); return; }
-  if (k.startsWith('Arrow') && store.selected() && ed.tool === 'select') {
+  if (k.startsWith('Arrow') && store.selected() && isEditable(store.selected()) && ed.tool === 'select') {
     e.preventDefault();
     const st = e.shiftKey ? store.project.settings.grid / 10 : store.project.settings.grid;
     const dx = k === 'ArrowLeft' ? -st : k === 'ArrowRight' ? st : 0;
@@ -836,6 +849,65 @@ function fillFor(s, present, need) {
   return { fill: color, color, pat };
 }
 
+const ROOF_DEFAULT = { haus: 'gable', gartenhaus_b: 'gable', gartenhaus: 'gable', garage: 'flat', nebengebaeude: 'flat' };
+export const roofOf = s => s.roof || ROOF_DEFAULT[s.layers?.[0]?.materialId] || 'flat';
+
+function isRectLike(pts) {
+  if (pts.length !== 4) return false;
+  for (let i = 0; i < 4; i++) {
+    const a = pts[i], b = pts[(i + 1) % 4], c = pts[(i + 2) % 4];
+    const ux = b.x - a.x, uy = b.y - a.y, vx = c.x - b.x, vy = c.y - b.y;
+    const l = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+    if (!l || Math.abs(ux * vx + uy * vy) / l > 0.02) return false;
+  }
+  return true;
+}
+
+// Dachaufsicht: Firstlinien und Dachflächen-Schattierung (nur bei rechteckigen Grundrissen)
+function roofSVG(s, stroke, pat) {
+  const pts = s.points;
+  const ln = (a, b) => `M${a.x} ${a.y}L${b.x} ${b.y}`;
+  const line = d => `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.1" vector-effect="non-scaling-stroke" stroke-linecap="round"/>`;
+  const face = (poly, o) => `<path d="M${poly.map(p => `${p.x} ${p.y}`).join('L')}Z" fill="#1b2a14" fill-opacity="${o}" stroke="none"/>`;
+  if (pat === 'carport' || pat === 'glass') {
+    if (pat === 'glass' || !isRectLike(pts)) return '';
+    // Pfosten an den Ecken
+    const k = 0.12;
+    return pts.map(p => `<rect x="${p.x - k / 2}" y="${p.y - k / 2}" width="${k}" height="${k}" fill="${stroke}"/>`).join('');
+  }
+  const roof = roofOf(s);
+  if (s.smooth || !isRectLike(pts)) return '';
+  if (roof === 'flat') {
+    // Attika: umlaufend eingerückte Kante
+    const c = G.centroid(pts);
+    const inset = pts.map(p => { const dx = c.x - p.x, dy = c.y - p.y, l = Math.hypot(dx, dy) || 1, k = Math.min(0.35, l * 0.15) * Math.SQRT2; return { x: p.x + (dx / l) * k, y: p.y + (dy / l) * k }; });
+    return line(G.lineD(inset, true));
+  }
+  // Längsrichtung bestimmen: p0→p1 ist die lange Seite?
+  let [a, b, c, d] = pts;
+  if (G.dist(a, b) < G.dist(b, c)) [a, b, c, d] = [b, c, d, a];
+  const L = G.dist(a, b), W = G.dist(b, c);
+  const m1 = { x: (d.x + a.x) / 2, y: (d.y + a.y) / 2 }, m2 = { x: (b.x + c.x) / 2, y: (b.y + c.y) / 2 };
+  if (roof === 'pent') {
+    // Pultdach: Gefälle über die kurze Seite, Schraffur-Andeutung
+    let o = '';
+    for (let i = 1; i < 6; i++) {
+      const t = i / 6, p = { x: a.x + (d.x - a.x) * t, y: a.y + (d.y - a.y) * t }, q = { x: b.x + (c.x - b.x) * t, y: b.y + (c.y - b.y) * t };
+      o += line(ln(p, q)).replace('stroke-width="1.1"', 'stroke-width="0.6" opacity="0.6"');
+    }
+    return face([d, c, { x: (b.x + c.x * 2) / 3, y: (b.y + c.y * 2) / 3 }, { x: (a.x + d.x * 2) / 3, y: (a.y + d.y * 2) / 3 }], 0.08) + o;
+  }
+  if (roof === 'hip') {
+    const ux = (m2.x - m1.x) / L, uy = (m2.y - m1.y) / L;
+    const k = Math.min(W / 2, L / 2);
+    const r1 = { x: m1.x + ux * k, y: m1.y + uy * k }, r2 = { x: m2.x - ux * k, y: m2.y - uy * k };
+    return face([d, c, r2, r1], 0.16) + face([b, c, r2], 0.07) + face([a, d, r1], 0.07)
+      + line(ln(r1, r2) + ln(a, r1) + ln(d, r1) + ln(b, r2) + ln(c, r2));
+  }
+  // Satteldach
+  return face([m1, m2, c, d], 0.15) + line(ln(m1, m2));
+}
+
 function shapeSVG(s, present, need) {
   const { fill, color, pat } = fillFor(s, present, need);
   const stroke = shade(color, -0.4);
@@ -843,8 +915,16 @@ function shapeSVG(s, present, need) {
   if (s.type === 'poly') {
     const d = s.smooth ? G.smoothD(s.points, s.closed) : G.lineD(s.points, s.closed);
     if (s.closed) {
-      const shadow = present && (pat === 'roof' || pat === 'hedge') ? ' filter="url(#pg-shadow)"' : '';
-      return `<path d="${d}" fill="${fill}" fill-opacity="${present ? 1 : 0.6}" stroke="${stroke}" stroke-width="${present ? 1 : 1.5}" vector-effect="non-scaling-stroke" stroke-linejoin="round" opacity="${op}"${shadow}/>`;
+      if (pat === 'plot') {
+        // Grundstücksgrenze: Strich-Punkt-Linie wie im Lageplan
+        return `<g opacity="${op}"><path d="${d}" fill="${fill}" fill-opacity="${present ? 1 : 0.45}" stroke="none"/>`
+          + `<path d="${d}" fill="none" stroke="#8d3b2f" stroke-width="2.2" stroke-dasharray="16 5 3 5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></g>`;
+      }
+      const isBuilding = pat === 'roof' || pat === 'glass' || pat === 'carport';
+      const shadow = present && (pat === 'roof' || pat === 'hedge' || pat === 'glass') ? ' filter="url(#pg-shadow)"' : '';
+      const dash = pat === 'carport' ? ' stroke-dasharray="8 4"' : '';
+      return `<g opacity="${op}"><path d="${d}" fill="${fill}" fill-opacity="${present || isBuilding ? (pat === 'glass' ? 0.8 : 1) : 0.6}" stroke="${stroke}" stroke-width="${present ? 1.2 : 1.5}"${dash} vector-effect="non-scaling-stroke" stroke-linejoin="round"${shadow}/>`
+        + (isBuilding ? roofSVG(s, stroke, pat) : '') + `</g>`;
     }
     const w = Math.max(s.width || 0.05, 0.005);
     return `<g opacity="${op}"><path d="${d}" fill="none" stroke="${present ? fill : color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"${present && pat === 'hedge' ? ' filter="url(#pg-shadow-l)"' : ''}/>`
@@ -922,8 +1002,8 @@ function dimSVG(s, sel) {
 function labelsSVG(present) {
   const p = store.project, st = p.settings;
   let out = '';
-  for (const s of p.shapes) {
-    if (s.hidden) continue;
+  for (const s of orderedShapes(p.shapes)) {
+    if (!isShown(s)) continue;
     const sel = s.id === store.selectedId;
     if (s.type === 'dim') { out += dimSVG(s, sel); continue; }
     const m = topMat(s);
@@ -935,7 +1015,11 @@ function labelsSVG(present) {
       const sc = S(c);
       const A = G.shapeArea(s);
       const isTree = m?.pattern === 'tree' && s.type === 'circle';
-      if (isTree) {
+      if (levelOf(s) === 'grundstueck') {
+        // Grundstücksbeschriftung unten links außerhalb, damit sie nicht unter anderen Flächen liegt
+        const bl = S({ x: b.minX, y: b.maxY });
+        out += TXT(bl.x + 6, bl.y + 12, `${s.name || m?.name || 'Grundstück'} · ${G.fmt(A, 1)} m²`, { size: 11.5, weight: 600, fill: '#8d3b2f', anchor: 'start' });
+      } else if (isTree) {
         if (showDims || (present && sw > 60)) out += TXT(sc.x, sc.y + sh / 2 + 10, `${s.name || m?.name || ''}${showDims ? ' · Ø ' + G.fmt(s.r * 2) + ' m' : ''}`, { size: 11, fill: '#2b3a26' });
       } else if (sw > 46 && sh > 26) {
         const name = s.name || (present ? m?.name : '') || '';
@@ -1009,7 +1093,7 @@ export function render() {
   else { const [a, b] = gridPaths(); $.grid.setAttribute('d', a); $.grid2.setAttribute('d', b); }
   const need = new Map();
   let html = '';
-  for (const s of p.shapes) if (!s.hidden) html += shapeSVG(s, present, need);
+  for (const s of orderedShapes(p.shapes)) if (isShown(s)) html += shapeSVG(s, present, need);
   $.shapes.innerHTML = html;
   $.defs.innerHTML = baseDefs() + [...need.values()].join('');
   $.labels.innerHTML = labelsSVG(present);
@@ -1023,7 +1107,7 @@ export function renderOverlay() {
   if (ed.exporting) { $.overlay.innerHTML = ''; return; }
   let o = '';
   const sel = store.selected();
-  if (sel && !sel.hidden) {
+  if (sel && isShown(sel)) {
     if (sel.type === 'poly') {
       const sp = sel.points.map(p => ({ x: n2(SX(p.x)), y: n2(SY(p.y)) }));
       const d = sel.smooth ? G.smoothD(sp, sel.closed) : G.lineD(sp, sel.closed);
@@ -1034,7 +1118,7 @@ export function renderOverlay() {
       o += `<circle cx="${c.x}" cy="${c.y}" r="${sel.r * V().s}" fill="none" stroke="${ACC}" stroke-width="2" stroke-dasharray="6 4"/>`;
       o += `<line x1="${c.x}" y1="${c.y}" x2="${c.x + sel.r * V().s}" y2="${c.y}" stroke="${ACC}" stroke-width="1" stroke-dasharray="3 3"/>`;
     }
-    if (!sel.locked) for (const h of handlesOf(sel)) {
+    if (isEditable(sel)) for (const h of handlesOf(sel)) {
       const p = S(h.pt);
       o += h.kind === 'center'
         ? `<circle cx="${p.x}" cy="${p.y}" r="5" fill="#fff" stroke="${ACC}" stroke-width="2"/>`

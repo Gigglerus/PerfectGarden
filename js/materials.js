@@ -11,8 +11,11 @@ export const CALC = {
 export const PATTERNS = {
   none: 'einfarbig', grass: 'Rasen', gravel: 'Kies', sand: 'Sand/Splitt', soil: 'Erde', mulch: 'Mulch',
   paving: 'Pflaster', slabs: 'Platten', wood: 'Holzdielen', water: 'Wasser', concrete: 'Beton',
-  plants: 'Bepflanzung', hedge: 'Hecke', tree: 'Baum/Strauch', roof: 'Gebäude', hatch: 'Schraffur',
+  plants: 'Bepflanzung', hedge: 'Hecke', tree: 'Baum/Strauch', roof: 'Gebäude/Dach', glass: 'Glas', carport: 'Carport (offen)',
+  pool: 'Pool', hatch: 'Schraffur', plot: 'Grundstück',
 };
+
+export const ROOFS = { gable: 'Satteldach', hip: 'Walmdach', pent: 'Pultdach', flat: 'Flachdach' };
 
 const M = (o) => ({
   category: '', calc: 'volume', unit: 'm³', color: '#9e9e9e', pattern: 'none', thickness: 0,
@@ -21,8 +24,15 @@ const M = (o) => ({
 
 export function defaultMaterials() {
   return [
-    M({ id: 'haus', name: 'Haus / Gebäude', category: 'Bestand', calc: 'none', unit: '', color: '#c8beb2', pattern: 'roof' }),
+    M({ id: 'grundstueck', name: 'Grundstück', category: 'Grundstück', calc: 'none', unit: '', color: '#f3f0e4', pattern: 'plot' }),
+    M({ id: 'haus', name: 'Wohnhaus', category: 'Gebäude', calc: 'none', unit: '', color: '#c8beb2', pattern: 'roof' }),
+    M({ id: 'garage', name: 'Garage', category: 'Gebäude', calc: 'none', unit: '', color: '#b3b6b9', pattern: 'roof' }),
+    M({ id: 'carport', name: 'Carport', category: 'Gebäude', calc: 'none', unit: '', color: '#cfd6da', pattern: 'carport' }),
+    M({ id: 'gartenhaus_b', name: 'Gartenhaus / Schuppen', category: 'Gebäude', calc: 'none', unit: '', color: '#a1887f', pattern: 'roof' }),
+    M({ id: 'wintergarten', name: 'Wintergarten', category: 'Gebäude', calc: 'none', unit: '', color: '#b9dfee', pattern: 'glass' }),
+    M({ id: 'nebengebaeude', name: 'Nebengebäude / Anbau', category: 'Gebäude', calc: 'none', unit: '', color: '#bcaaa4', pattern: 'roof' }),
     M({ id: 'bestand', name: 'Bestandsfläche', category: 'Bestand', calc: 'none', unit: '', color: '#d7d3c8', pattern: 'hatch' }),
+    M({ id: 'wiese', name: 'Wiese / Blumenwiese', category: 'Rasen', calc: 'area', unit: 'kg', factor: 0.005, color: '#a5c96a', pattern: 'grass', waste: 10, price: 40 }),
     M({ id: 'rasen', name: 'Rollrasen', category: 'Rasen', calc: 'area', unit: 'm²', color: '#7cb342', pattern: 'grass', thickness: 2, waste: 5, price: 6 }),
     M({ id: 'rasensaat', name: 'Rasensaat (25 g/m²)', category: 'Rasen', calc: 'area', unit: 'kg', factor: 0.025, color: '#8bc34a', pattern: 'grass', waste: 10, price: 9 }),
     M({ id: 'mutterboden', name: 'Mutterboden', category: 'Erde & Substrat', unit: 'm³', color: '#6d4c33', pattern: 'soil', thickness: 15, density: 1.4, compaction: 1.2, price: 35 }),
@@ -45,6 +55,12 @@ export function defaultMaterials() {
     M({ id: 'rasenkante', name: 'Rasenkante Metall', category: 'Einfassung', calc: 'length', unit: 'm', color: '#546e7a', waste: 5, price: 12 }),
     M({ id: 'bordstein', name: 'Rasenbordstein 100 cm', category: 'Einfassung', calc: 'length', unit: 'Stk', color: '#9e9e9e', waste: 3, price: 6 }),
     M({ id: 'zaun', name: 'Zaun', category: 'Einfassung', calc: 'length', unit: 'm', color: '#5d4037', price: 40 }),
+    M({ id: 'rinne', name: 'Entwässerungsrinne (1 m)', category: 'Entwässerung', calc: 'length', unit: 'Stk', color: '#78909c', waste: 0, price: 28 }),
+    M({ id: 'gartenhaus', name: 'Gartenhaus / Hütte', category: 'Bauten', calc: 'count', unit: 'Stk', color: '#8d6e63', pattern: 'roof', price: 1800 }),
+    M({ id: 'pool', name: 'Pool', category: 'Bauten', calc: 'count', unit: 'Stk', color: '#4dc3e0', pattern: 'pool', price: 3500 }),
+    M({ id: 'bank', name: 'Gartenbank', category: 'Bauten', calc: 'count', unit: 'Stk', color: '#9c7048', pattern: 'wood', price: 250 }),
+    M({ id: 'pergola', name: 'Pergola', category: 'Bauten', calc: 'count', unit: 'Stk', color: '#b08a62', pattern: 'carport', price: 900 }),
+    M({ id: 'spiel', name: 'Spielgerät / Sandkasten', category: 'Bauten', calc: 'count', unit: 'Stk', color: '#e0b25a', pattern: 'sand', price: 400 }),
   ];
 }
 
@@ -223,6 +239,17 @@ export function patternSVG(id, kind, c) {
       return P(0.25, 0.25, `<line x1="0" y1="0" x2="0" y2="0.25" stroke="${dk}" stroke-width="0.025"/>`, ' patternTransform="rotate(45)"');
     case 'hatch':
       return P(0.15, 0.15, `<line x1="0" y1="0" x2="0" y2="0.15" stroke="${dk}" stroke-width="0.012"/>`, ' patternTransform="rotate(45)"');
+    case 'glass':
+      return P(1, 1, `<rect x="0.02" y="0.02" width="0.96" height="0.96" fill="${lt}" stroke="${dk2}" stroke-width="0.04"/><line x1="0.15" y1="0.75" x2="0.45" y2="0.3" stroke="#ffffff" stroke-width="0.03" opacity="0.8"/>`);
+    case 'carport':
+      return P(0.6, 0.6, `<line x1="0" y1="0" x2="0" y2="0.6" stroke="${dk}" stroke-width="0.04"/>`);
+    case 'pool':
+      return P(0.8, 0.4, `<rect width="0.8" height="0.4" fill="${lt}" opacity="0.35"/><path d="M0 0.12 q 0.1 -0.04 0.2 0 t 0.2 0 t 0.2 0 t 0.2 0M0 0.32 q 0.1 -0.04 0.2 0 t 0.2 0 t 0.2 0 t 0.2 0" stroke="#ffffff" stroke-width="0.012" fill="none" opacity="0.7"/>`);
+    case 'plot': {
+      const w = 1;
+      for (let i = 0; i < 14; i++) s += `<circle cx="${f3(R() * w)}" cy="${f3(R() * w)}" r="${f3(0.006 + R() * 0.01)}" fill="${dk}" opacity="0.35"/>`;
+      return P(w, w, s);
+    }
     default:
       return P(1, 1, '');
   }

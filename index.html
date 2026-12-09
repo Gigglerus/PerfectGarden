@@ -32,7 +32,7 @@
     <details class="menu" id="fileMenu">
       <summary class="btn">Datei <svg viewBox="0 0 24 24" class="chev"><path d="m6 9 6 6 6-6"/></svg></summary>
       <div class="menu-pop">
-        <button data-file="new">Neues Projekt</button>
+        <button data-file="new">Neues Projekt (mit Assistent) …</button>
         <button data-file="open">Projekt öffnen … <kbd>Strg+O</kbd></button>
         <button data-file="save">Projekt speichern <kbd>Strg+S</kbd></button>
         <button data-file="demo">Beispielgarten laden</button>
@@ -64,9 +64,14 @@
           <button data-tool="dim" title="Bemaßung (D)"><svg viewBox="0 0 24 24"><path d="M4 16h16M4 12v8M20 12v8M7 8h10"/><path d="M9 6l-2 2 2 2M15 6l2 2-2 2"/></svg><span>Maß</span><kbd>D</kbd></button>
         </div>
       </div>
+      <div class="panel">
+        <h4>Ebenen <small title="Neue Formen landen auf der aktiven Ebene. Auge = ein-/ausblenden, Schloss = sperren. Grundstück, Gebäude und vorhandener Untergrund sind Bestand und zählen nicht zur Einkaufsliste.">ⓘ</small></h4>
+        <ul id="levelList" class="levels"></ul>
+      </div>
       <div class="panel palette-panel">
-        <h4>Material für neue Formen <small title="Doppelklick weist das Material der Auswahl zu">ⓘ</small></h4>
+        <h4>Material · <span id="palLevel"></span> <small title="Doppelklick weist das Material der Auswahl zu">ⓘ</small></h4>
         <div id="palette" class="palette"></div>
+        <label class="check tiny pal-all"><input type="checkbox" id="palAll"> alle Materialien zeigen</label>
       </div>
       <div class="panel grow">
         <h4>Objekte <span id="objCount"></span></h4>
@@ -82,6 +87,7 @@
         <button id="zoomFit" title="Alles zeigen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       </div>
       <div class="dropzone">PDF, Bild oder Projektdatei hier ablegen</div>
+      <div class="guide" id="guide" hidden><div class="guide-body"></div><button class="guide-close icon-btn" title="Schließen">✕</button></div>
       <div class="cmdbar">
         <div id="hint" class="hint"></div>
         <div class="cmdrow">

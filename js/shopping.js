@@ -4,6 +4,7 @@ import * as G from './geometry.js';
 import { layerQuantity, orderQty, CALC } from './materials.js';
 import { esc } from './ui.js';
 import { download } from './storage.js';
+import { levelById, levelOf } from './levels.js';
 
 export function shapeGeo(s) {
   const A = G.shapeArea(s), L = G.shapeLength(s);
@@ -17,7 +18,7 @@ export function computeShopping(project = store.project) {
   const details = [];
   let excav = 0;
   for (const s of project.shapes) {
-    if (s.type === 'dim') continue;
+    if (s.type === 'dim' || !levelById(levelOf(s)).shop) continue; // Bestand wird nicht eingekauft
     const geo = shapeGeo(s);
     let depth = 0;
     (s.layers || []).forEach((ly, li) => {
@@ -49,7 +50,7 @@ export function renderShopping(root) {
   const { rows, details, excav } = computeShopping();
   const total = rows.reduce((a, r) => a + r.total, 0);
   const weight = rows.reduce((a, r) => a + (r.m.calc === 'volume' && r.m.pattern !== 'water' ? r.w : 0), 0);
-  const area = store.project.shapes.filter(s => G.isClosed(s)).reduce((a, s) => {
+  const area = store.project.shapes.filter(s => G.isClosed(s) && levelById(levelOf(s)).shop).reduce((a, s) => {
     const m = store.mat(s.layers?.[0]?.materialId);
     return a + (m && m.calc !== 'none' ? G.shapeArea(s) : 0);
   }, 0);

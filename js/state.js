@@ -1,10 +1,12 @@
 import { defaultMaterials } from './materials.js';
+import { guessLevel, LEVEL_IDS } from './levels.js';
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
 export const DEFAULT_SETTINGS = {
-  grid: 0.5, showGrid: true, snapGrid: true, snapObj: true, ortho: false, showDims: false,
+  grid: 0.5, gridAuto: true, showGrid: true, snapGrid: true, snapObj: true, ortho: false, showDims: false,
   mode: 'plan', excavLoosen: 1.25, excavDensity: 1.8,
+  activeLevel: 'belaege', levelHidden: {}, levelLocked: {}, palAll: false, pendingBase: null,
 };
 
 export function newProject() {
@@ -19,13 +21,28 @@ export function newProject() {
   };
 }
 
+export const newShape = o => ({ id: uid(), name: '', hidden: false, locked: false, opacity: 1, color: null, excavate: false, layers: [], level: 'belaege', ...o });
+
 export function migrate(p) {
   const base = newProject();
   const out = { ...base, ...p };
   out.settings = { ...DEFAULT_SETTINGS, ...(p.settings || {}) };
   out.view = { ...base.view, ...(p.view || {}) };
-  out.materials = Array.isArray(p.materials) && p.materials.length ? p.materials : base.materials;
-  out.shapes = (p.shapes || []).map(s => ({ hidden: false, locked: false, opacity: 1, color: null, layers: [], ...s }));
+  if (Array.isArray(p.materials) && p.materials.length) {
+    // neue Standardmaterialien ergänzen, alte Kategorien angleichen
+    const have = new Set(p.materials.map(m => m.id));
+    out.materials = [...p.materials, ...base.materials.filter(m => !have.has(m.id))];
+    const haus = out.materials.find(m => m.id === 'haus');
+    if (haus && haus.category === 'Bestand') { haus.category = 'Gebäude'; if (haus.name === 'Haus / Gebäude') haus.name = 'Wohnhaus'; }
+  } else out.materials = base.materials;
+  out.shapes = (p.shapes || []).map(s => {
+    const o = { hidden: false, locked: false, opacity: 1, color: null, layers: [], ...s };
+    if (!LEVEL_IDS.includes(o.level)) o.level = guessLevel(o, out.materials);
+    return o;
+  });
+  out.settings.levelHidden = { ...(out.settings.levelHidden || {}) };
+  out.settings.levelLocked = { ...(out.settings.levelLocked || {}) };
+  if (!LEVEL_IDS.includes(out.settings.activeLevel)) out.settings.activeLevel = 'belaege';
   return out;
 }
 
