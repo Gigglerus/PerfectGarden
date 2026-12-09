@@ -15,6 +15,7 @@ export function newProject() {
     name: 'Mein Garten',
     materials: defaultMaterials(),
     shapes: [],
+    constraints: [],
     background: null,
     settings: { ...DEFAULT_SETTINGS },
     view: { ox: 80, oy: 500, s: 30 },
@@ -40,6 +41,7 @@ export function migrate(p) {
     if (!LEVEL_IDS.includes(o.level)) o.level = guessLevel(o, out.materials);
     return o;
   });
+  out.constraints = Array.isArray(p.constraints) ? p.constraints : [];
   out.settings.levelHidden = { ...(out.settings.levelHidden || {}) };
   out.settings.levelLocked = { ...(out.settings.levelLocked || {}) };
   if (!LEVEL_IDS.includes(out.settings.activeLevel)) out.settings.activeLevel = 'belaege';
@@ -69,6 +71,7 @@ export const store = {
     if (o.background) o.background.src = this.lastBgSrc;
     this.project = o;
     if (!this.byId(this.selectedId)) this.selectedId = null;
+    this.hooks.solve?.();
     this.emit('materials');
     this.emit('change');
     this.emit('selection');
@@ -90,7 +93,19 @@ export const store = {
     this.restore(this.redoStack.pop());
     return true;
   },
-  changed() { this.emit('change'); },
+  // hooks.solve: Bindungen erfüllen · hooks.validate: liefert Fehlertext bei verletzter Sperre
+  hooks: {},
+  changed() {
+    this.hooks.solve?.();
+    const err = this.hooks.validate?.();
+    if (err && this.undoStack.length) {
+      // Änderung verletzt eine Sperre → zurücknehmen
+      this.restore(this.undoStack.pop());
+      this.emit('locked', err);
+      return;
+    }
+    this.emit('change');
+  },
   select(id) {
     if (this.selectedId === id) return;
     this.selectedId = id;

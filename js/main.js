@@ -1,6 +1,7 @@
 import { store, newProject, migrate, newShape } from './state.js';
 import { LEVELS, levelById, levelOf, levelVisible, levelLocked, gridFor } from './levels.js';
 import { runWizard } from './wizard.js';
+import { solveConstraints, lockViolation } from './constraints.js';
 import * as G from './geometry.js';
 import { initEditor, setTool, render, zoomFit, zoomBy, toggleSetting, exportSVGString, exportPNG, ed } from './editor.js';
 import { initProps, render as renderProps } from './props.js';
@@ -276,7 +277,8 @@ function help() {
         <tr><td><kbd>V</kbd></td><td>Auswahl / Bearbeiten</td></tr><tr><td><kbd>L</kbd></td><td>Linie (Kante, Zaun, Weg)</td></tr>
         <tr><td><kbd>P</kbd></td><td>Fläche (Polygon)</td></tr><tr><td><kbd>R</kbd></td><td>Rechteck</td></tr>
         <tr><td><kbd>C</kbd></td><td>Kreis</td></tr><tr><td><kbd>F</kbd></td><td>Freihand / Freiform</td></tr>
-        <tr><td><kbd>B</kbd></td><td>Baum / Strauch setzen</td></tr><tr><td><kbd>D</kbd></td><td>Bemaßung</td></tr></table>
+        <tr><td><kbd>B</kbd></td><td>Baum / Strauch setzen</td></tr><tr><td><kbd>D</kbd></td><td>Bemaßung</td></tr>
+        <tr><td><kbd>A</kbd></td><td>Abstand festlegen: Punkt/Mitte/Kante des zu verschiebenden Objekts, dann Bezug anklicken</td></tr></table>
       <h4>Ansicht</h4><table>
         <tr><td>Mausrad</td><td>Zoomen</td></tr><tr><td>Mittlere Maus / Leertaste + Ziehen</td><td>Verschieben</td></tr>
         <tr><td><kbd>Strg</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></td><td>Rückgängig / Wiederholen</td></tr>
@@ -307,6 +309,9 @@ function syncToggles() {
 }
 
 function init() {
+  store.hooks.solve = solveConstraints;
+  store.hooks.validate = () => { for (const s of store.project.shapes) { const e = lockViolation(s); if (e) return `${s.name || 'Objekt'}: ${e}`; } return ''; };
+  store.on('locked', msg => toast(`Nicht möglich – ${msg}`, 'warn'));
   initEditor({
     svgEl: $('#canvas'), cmdEl: $('#cmd'), hint: $('#hint'), coords: $('#coords'),
     toolChanged: t => $$('#tools button').forEach(b => b.classList.toggle('active', b.dataset.tool === t)),

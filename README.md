@@ -23,6 +23,8 @@ Gartenplanung wie in einem 2D-CAD-Programm: Maße eintippen, Punkte fangen und v
 - **Fang**: Endpunkte □, Mittelpunkte △, Kanten ×, Kreismittelpunkte ○, Raster. Dazu Ortho 0°/45°/90° (F8 oder Shift halten)
 - **Verbinden**: Eine Linie, die am Endpunkt einer anderen beginnt, wird angehängt. Schließt sich der Zug, wird er automatisch zur Fläche
 - **Bearbeiten**: Punkte ziehen, Punkte per Doppelklick einfügen, mit Alt+Klick löschen; Kantenlängen und Winkel numerisch ändern (die folgenden Punkte wandern mit), Rechteck-Breite/-Tiefe, drehen, duplizieren, Rückgängig/Wiederholen
+- **Abstände festlegen und binden** (Werkzeug „Abstand“, Taste `A`): Punkt, Kantenmitte, Mitte oder Kante des zu verschiebenden Objekts anklicken, dann den Bezug – Punkt, Mitte oder Kante eines anderen Objekts, die Grundstücksgrenze oder die **nächste Kante einer Fläche mit einem Material** (z. B. „Baum 2 m vom Rasenrand“). Abstand eintippen; optional dauerhaft gebunden: wird der Bezug verschoben, folgt das Objekt. Bindungen erscheinen als lila Maß ⛓ und lassen sich rechts ändern oder lösen
+- **Sperren** je Form im Bereich „Segmente & Punkte“: Punktposition (**fix**), Kantenlänge (**L**) und Kantenlage (**Lage** – die Kante bleibt auf ihrer Linie, die Länge ist frei); Kreismittelpunkt fixierbar. Beim Ziehen werden Punkte entlang der zulässigen Bahn geführt, Eingaben, die eine Sperre verletzen, werden zurückgenommen
 - **Grundriss-Import**: PDF (Seitenauswahl, Maßstab z. B. 1:100 → echte Größe) oder Bild (PNG/JPG). Kalibrieren über zwei Punkte einer bekannten Strecke, Deckkraft einstellbar
 - **Schichtaufbau** je Fläche, z. B. Pflaster 8 cm / Splitt 4 cm / Schotter 25 cm, optional mit Aushubberechnung
 - **Materialbibliothek** mit Schüttdichte (t/m³), Verdichtungsfaktor, Gebindegröße (Sack/Big Bag), Stück pro m² bzw. m, Verschnitt, Preis und Textur. Alles editierbar, dazu ein Umrechner Volumen ⇄ Gewicht ⇄ Fläche
@@ -71,6 +73,7 @@ js/state.js           Projektzustand, Undo/Redo
 js/storage.js         Autosave (IndexedDB), Datei-Helfer
 js/demo.js            Beispielgarten
 js/levels.js          Ebenen, Sichtbarkeit, Rasterweite
+js/constraints.js     Abstandsbindungen und Sperren
 js/wizard.js          Planungsassistent
 tests/                Browser-Selbsttests (selftest.html, pdftest.html)  – index.html?nowizard überspringt den Assistenten
 ```

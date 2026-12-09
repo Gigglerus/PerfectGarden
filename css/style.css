@@ -85,8 +85,8 @@ main { flex: 1; min-height: 0; position: relative; }
 .panel h4, .sidebar h5 { margin: 0 0 9px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
 .panel h4 small { text-transform: none; cursor: help; }
 
-.tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
-.tools button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 2px 6px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: pointer; font-size: 11px; color: var(--muted); transition: all .12s; }
+.tools { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.tools button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 1px 6px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: pointer; font-size: 10.5px; letter-spacing: -.01em; color: var(--muted); transition: all .12s; }
 .tools button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .tools button kbd { position: absolute; top: 3px; right: 3px; font-size: 9px; padding: 0 3px; border-width: 1px; opacity: .7; }
 .tools button:hover { border-color: #b9c5b2; color: var(--ink); }
@@ -341,3 +341,16 @@ dialog::backdrop { background: rgba(20, 35, 20, .35); backdrop-filter: blur(2px)
 .wz-table select { border: 1px solid var(--line2); border-radius: 7px; padding: 4px 6px; background: #fff; }
 .dlg-body select { max-width: 100%; }
 @media (max-width: 700px) { .choice-cards { grid-template-columns: 1fr; } }
+
+/* ---------- Sperren & Bindungen ---------- */
+.lks { white-space: nowrap; }
+.lk { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 5px; margin-right: 3px; border: 1px solid var(--line2); border-radius: 6px; background: #fff; font-size: 11px; font-weight: 600; color: var(--muted); cursor: pointer; }
+.lk svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.2; }
+.lk:hover { border-color: #b45309; color: #b45309; }
+.lk.on { background: #fff4e5; border-color: #b45309; color: #b45309; }
+.segs td.lks { padding-left: 4px; }
+.cons { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.con { display: grid; grid-template-columns: 1fr 92px 26px; gap: 6px; align-items: center; background: #f5f0fb; border: 1px solid #e2d6f3; border-radius: 9px; padding: 6px 6px 6px 9px; font-size: 12.5px; }
+.con.bad { background: #fdecec; border-color: #f2c4c4; }
+.con-txt { line-height: 1.35; }
+.con-txt small { display: block; margin-top: 2px; }

@@ -4,19 +4,20 @@ import * as G from './geometry.js';
 import { patternId, patternSVG, treeGradient, shade, rng } from './materials.js';
 import { dialog, toast, esc } from './ui.js';
 import { isShown, isEditable, orderedShapes, levelOf, levelById, levelLocked } from './levels.js';
+import * as K from './constraints.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const FONT = 'Inter, Segoe UI, system-ui, sans-serif';
 
 export const ed = {
   tool: 'select', draft: null, raw: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, snap: null, drag: null,
-  shift: false, alt: false, space: false, mouseIn: false, treeD: 1.5, exporting: false, vw: 800, vh: 600,
+  shift: false, alt: false, space: false, mouseIn: false, treeD: 1.5, exporting: false, vw: 800, vh: 600, hover: null,
 };
 
 let svg, $ = {}, cmd, hintEl, coordEl, onTool = () => {};
 
-const TOOLS = ['select', 'line', 'poly', 'rect', 'circle', 'free', 'tree', 'dim', 'calib'];
-const KEYS = { v: 'select', l: 'line', p: 'poly', r: 'rect', c: 'circle', f: 'free', b: 'tree', d: 'dim' };
+const TOOLS = ['select', 'line', 'poly', 'rect', 'circle', 'free', 'tree', 'dim', 'dist', 'calib'];
+const KEYS = { v: 'select', l: 'line', p: 'poly', r: 'rect', c: 'circle', f: 'free', b: 'tree', d: 'dim', a: 'dist' };
 
 // ---------- Ansicht ----------
 const V = () => store.project.view;
@@ -66,10 +67,10 @@ export function initEditor({ svgEl, cmdEl, hint, coords, toolChanged }) {
 // ---------- Werkzeuge ----------
 export function setTool(t) {
   if (!TOOLS.includes(t)) return;
-  ed.draft = null; ed.drag = null;
+  ed.draft = null; ed.drag = null; ed.hover = null;
   ed.tool = t;
   svg.dataset.tool = t;
-  if (t !== 'select' && t !== 'calib') store.select(null);
+  if (t !== 'select' && t !== 'calib' && t !== 'dist') store.select(null);
   updateHint();
   renderOverlay();
   onTool(t);
@@ -86,6 +87,7 @@ function updateHint() {
     free: 'Freihand: mit gedrückter Maustaste zeichnen · Ende nahe am Start = geschlossene Fläche',
     tree: `Pflanze setzen: klicken · Kronendurchmesser ${G.fmt(ed.treeD)} m (Zahl eingeben zum Ändern)`,
     dim: d ? 'Bemaßung: zweiten Punkt klicken oder Länge eingeben' : 'Bemaßung: ersten Punkt klicken',
+    dist: d?.type === 'dist' ? `Abstand: jetzt den Bezug anklicken – Punkt, Mitte oder Kante eines anderen Objekts oder der Grundstücksgrenze (${K.refLabel(d.a)} wird verschoben)` : 'Abstand: zuerst Punkt, Mitte oder Kante des Objekts anklicken, das verschoben werden soll',
     calib: d ? 'Kalibrieren: zweiten Punkt der bekannten Strecke klicken' : 'Grundriss kalibrieren: ersten Punkt einer Strecke mit bekannter Länge klicken (z. B. Hauswand)',
   };
   if (hintEl) hintEl.textContent = H[t] || '';
@@ -163,6 +165,7 @@ function lastPoint() {
   const d = ed.draft;
   if (!d) return null;
   if (d.points) return d.points[d.points.length - 1];
+  if (d.type === 'dist') return null;
   return d.a || d.c || null;
 }
 
@@ -370,6 +373,7 @@ function onDown(e) {
   if (e.button !== 0) return;
   svg.setPointerCapture(e.pointerId);
   if (ed.tool === 'select') return selectDown(e, raw);
+  if (ed.tool === 'dist') return distDown(raw);
   const lv = ed.tool === 'tree' ? 'pflanzen' : store.project.settings.activeLevel;
   if (ed.tool !== 'calib' && levelLocked(lv)) { toast(`Ebene „${levelById(lv).name}“ ist gesperrt – zum Zeichnen links entsperren`, 'warn'); return; }
 
@@ -404,6 +408,91 @@ function nearestVertex(s, p) {
   return { ...best };
 }
 
+// ---------- Abstand festlegen ----------
+function distFeature(raw) {
+  const d = ed.draft;
+  const shapes = orderedShapes().slice().reverse().filter(s => (d ? isShown(s) && s.id !== d.a.id : isEditable(s)));
+  return K.featureAt(raw, 12 / V().s, shapes);
+}
+
+function distDown(raw) {
+  const f = distFeature(raw);
+  if (!f) { toast(ed.draft ? 'Kein Bezug getroffen – Punkt, Mitte oder Kante anklicken' : 'Kein Objekt getroffen', 'warn'); return; }
+  if (!ed.draft) {
+    const s = store.byId(f.ref.id);
+    if (!K.canTranslate(s)) { toast('Dieses Objekt ist fixiert (gesperrt oder Punkte/Kanten-Lage fixiert) und kann nicht verschoben werden', 'warn'); return; }
+    ed.draft = { type: 'dist', a: f.ref };
+    updateHint(); renderOverlay();
+    return;
+  }
+  const a = ed.draft.a;
+  ed.draft = null; ed.hover = null;
+  updateHint();
+  distDialog(a, f.ref);
+}
+
+async function distDialog(a, bClicked) {
+  const anchor = store.byId(bClicked.id);
+  const matId = anchor?.layers?.[0]?.materialId;
+  const mats = store.project.materials.filter(m => store.project.shapes.some(s => G.isClosed(s) && s.id !== a.id && s.layers?.[0]?.materialId === m.id));
+  const curOf = b => K.measure({ a, b, side: 0 })?.cur;
+  const cur0 = curOf(bClicked);
+  if (cur0 == null) { toast('Abstand lässt sich nicht bestimmen', 'warn'); return; }
+  const r = await dialog({
+    title: 'Abstand festlegen',
+    body: `<p><b>Verschoben wird:</b> ${esc(K.refLabel(a))}</p>
+      <div class="radio-list"><b>Bezug:</b>
+        <label class="check"><input type="radio" name="bt" value="obj" checked> ${esc(K.refLabel(bClicked))}</label>
+        ${mats.length ? `<label class="check"><input type="radio" name="bt" value="mat"> nächste Kante einer Fläche mit Material
+          <select name="mat">${mats.map(m => `<option value="${m.id}"${m.id === matId ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>` : ''}
+      </div>
+      <p class="muted">Aktueller Abstand: <b id="distCur">${G.fmt(cur0)} m</b></p>
+      <label class="field"><span>Abstand (m)</span><input name="dist" value="${G.fmt(Math.max(0, cur0))}" inputmode="decimal"></label>
+      <label class="check"><input type="checkbox" name="hold" checked> Abstand dauerhaft halten – das Objekt folgt, wenn der Bezug verschoben wird</label>`,
+    buttons: [{ label: 'Festlegen', value: true, primary: true }, { label: 'Abbrechen', value: false }],
+    onOpen: dlg => {
+      const upd = () => {
+        const bt = dlg.querySelector('input[name=bt]:checked')?.value;
+        const b = bt === 'mat' ? { kind: 'mat', mat: dlg.querySelector('select[name=mat]').value } : bClicked;
+        const c = curOf(b);
+        dlg.querySelector('#distCur').textContent = c == null ? '–' : `${G.fmt(c)} m`;
+      };
+      dlg.addEventListener('change', upd);
+    },
+  });
+  if (r.value !== true) return;
+  const D = G.parseNum(r.data.dist);
+  if (!isFinite(D)) { toast('Ungültiger Abstand', 'warn'); return; }
+  const b = r.data.bt === 'mat' ? { kind: 'mat', mat: r.data.mat } : bClicked;
+  if (b.id && K.dependsOn(b.id, a.id)) { toast('Nicht möglich: der Bezug hängt bereits von diesem Objekt ab (Kreisbezug)', 'warn'); return; }
+  const s = store.byId(a.id);
+  store.checkpoint();
+  if (r.data.hold) {
+    if (!K.addConstraint(a, b, D)) { store.undoStack.pop(); toast('Abstand lässt sich nicht bestimmen', 'warn'); return; }
+  } else {
+    const m = K.measure({ a, b, side: 0 });
+    const mv = m.move(D);
+    G.translateShape(s, mv.x, mv.y);
+  }
+  store.selectedId = s.id;
+  setTool('select');
+  store.changed();
+  store.emit('selection');
+  toast(r.data.hold ? `Abstand ${G.fmt(D)} m festgelegt und gebunden` : `Auf ${G.fmt(D)} m verschoben`, 'ok');
+}
+
+// Maßlinien der Bindungen (Weltkoordinaten)
+function constraintLines() {
+  const out = [];
+  for (const c of store.project.constraints || []) {
+    const s = store.byId(c.a.id);
+    if (!s || !isShown(s)) continue;
+    const m = K.measure(c);
+    if (m) out.push({ c, m, s });
+  }
+  return out;
+}
+
 function selectDown(e, raw) {
   const sel = store.selected();
   const sp = S(raw);
@@ -411,9 +500,13 @@ function selectDown(e, raw) {
     const h = handleAt(sel, sp);
     if (h) {
       if (e.altKey && h.kind === 'vertex') { removeVertex(sel, h.idx); return; }
+      if ((h.kind === 'vertex' && K.isLocked(sel, 'pts', h.idx)) || (h.kind === 'center' && K.isLocked(sel, 'c'))) { toast('Dieser Punkt ist fixiert', 'warn'); return; }
       ed.drag = { kind: 'handle', h, id: sel.id, started: false };
       return;
     }
+  }
+  for (const { m, s } of constraintLines()) {
+    if (G.closestOnSeg(sp, S(m.p1), S(m.p2)).d < 6) { store.select(s.id); return; }
   }
   const hit = hitTest(raw);
   if (hit) {
@@ -454,7 +547,8 @@ function onMove(e) {
     dragEdit(d, raw);
     return;
   }
-  if (ed.tool !== 'select') ed.cur = snapPoint(raw, { base: lastPoint() });
+  if (ed.tool === 'dist') { ed.cur = raw; ed.hover = distFeature(raw); }
+  else if (ed.tool !== 'select') ed.cur = snapPoint(raw, { base: lastPoint() });
   else ed.cur = raw;
   updateCoords();
   renderOverlay();
@@ -471,8 +565,10 @@ function dragEdit(d, raw) {
   const s = store.byId(d.id);
   if (!s) return;
   if (d.kind === 'move') {
+    if (d.blocked) return;
     if (!d.started) {
       if (G.dist(S(raw), S(d.start)) < 3) return;
+      if (K.hasPosLock(s)) { d.blocked = true; toast('Verschieben nicht möglich: Punkte oder Kanten-Lage sind fixiert', 'warn'); return; }
       store.checkpoint(); d.started = true;
     }
     const target = { x: d.ref.x + raw.x - d.start.x, y: d.ref.y + raw.y - d.start.y };
@@ -489,10 +585,16 @@ function dragEdit(d, raw) {
     if (s.type === 'poly') {
       const n = s.points.length;
       const base = s.closed || h.idx > 0 ? s.points[(h.idx - 1 + n) % n] : n > 1 ? s.points[1] : null;
-      const p = snapPoint(raw, { base, exclude: { id: s.id, idx: h.idx } });
-      if (s.rect && n === 4) G.moveRectCorner(s, h.idx, p);
-      else s.points[h.idx] = p;
-      ed.cur = p;
+      let p = snapPoint(raw, { base, exclude: { id: s.id, idx: h.idx } });
+      const prev = s.points.map(q => ({ ...q }));
+      if (s.rect && n === 4) {
+        G.moveRectCorner(s, h.idx, p);
+        if (K.lockViolation(s)) s.points = prev;
+      } else {
+        p = K.constrainVertex(s, h.idx, p);
+        if (p) { s.points[h.idx] = p; if (K.lockViolation(s)) s.points = prev; }
+      }
+      ed.cur = p || ed.cur;
     } else if (s.type === 'circle') {
       if (h.kind === 'center') {
         const p = snapPoint(raw, { exclude: { id: s.id, idx: 'center' } });
@@ -509,6 +611,7 @@ function dragEdit(d, raw) {
       s[h.kind] = p; ed.cur = p;
     }
   }
+  K.solveConstraints();
   updateCoords();
   render();
 }
@@ -547,6 +650,8 @@ function onDbl(e) {
   }
   if (best < 0) return;
   store.checkpoint();
+  const err = K.onInsertVertex(s, best);
+  if (err) { store.undoStack.pop(); toast(err, 'warn'); return; }
   pts.splice(best + 1, 0, G.rp(bp));
   s.rect = false;
   store.changed();
@@ -558,6 +663,8 @@ function removeVertex(s, idx) {
   const min = s.closed ? 3 : 2;
   if (s.points.length <= min) { toast('Zu wenige Punkte', 'warn'); return; }
   store.checkpoint();
+  const err = K.onRemoveVertex(s, idx);
+  if (err) { store.undoStack.pop(); toast(err, 'warn'); return; }
   s.points.splice(idx, 1);
   s.rect = false;
   store.changed();
@@ -705,6 +812,7 @@ export function duplicateSelected() {
   if (!s) return;
   const c = JSON.parse(JSON.stringify(s));
   c.id = uid();
+  if (c.lk) c.lk = { len: c.lk.len || {} }; // Positionssperren gelten nicht für die Kopie
   const off = store.project.settings.grid || 0.5;
   G.translateShape(c, off, off);
   store.checkpoint();
@@ -965,7 +1073,7 @@ function uprightAngle(a, b) {
   return ang;
 }
 
-function edgeLabels(pts, closed, center, color = '#37474f') {
+function edgeLabels(pts, closed, center, color = '#37474f', shp = null) {
   let out = '';
   const n = pts.length, segs = n - 1 + (closed ? 1 : 0);
   for (let i = 0; i < segs; i++) {
@@ -979,7 +1087,8 @@ function edgeLabels(pts, closed, center, color = '#37474f') {
       const c = S(center);
       if ((m.x + nx - c.x) ** 2 + (m.y + ny - c.y) ** 2 < (m.x - c.x) ** 2 + (m.y - c.y) ** 2) { nx = -nx; ny = -ny; }
     }
-    out += TXT(m.x + nx * 11, m.y + ny * 11, `${G.fmt(L)} m`, { size: 11, fill: color, rot: uprightAngle(a, b) });
+    const lockedLen = shp && K.isLocked(shp, 'len', i);
+    out += TXT(m.x + nx * 11, m.y + ny * 11, `${lockedLen ? '🔒 ' : ''}${G.fmt(L)} m`, { size: 11, fill: lockedLen ? '#b45309' : color, weight: lockedLen ? 700 : 500, rot: uprightAngle(a, b) });
   }
   return out;
 }
@@ -1029,12 +1138,12 @@ function labelsSVG(present) {
         } else out += TXT(sc.x, sc.y, `${G.fmt(A)} m²`, { size: 11, weight: 600 });
       }
       if (showDims) {
-        if (s.type === 'poly' && !s.smooth) out += edgeLabels(s.points, true, c);
+        if (s.type === 'poly' && !s.smooth) out += edgeLabels(s.points, true, c, undefined, s);
         else if (s.type === 'circle' && !isTree) out += TXT(sc.x, sc.y + 22, `r = ${G.fmt(s.r)} m`, { size: 11, fill: '#37474f' });
         else if (s.smooth) out += TXT(sc.x, sc.y + 22, `Umfang ${G.fmt(G.shapeLength(s))} m`, { size: 11, fill: '#37474f' });
       }
     } else if (s.type === 'poly') {
-      if (showDims && !s.smooth) out += edgeLabels(s.points, false, null);
+      if (showDims && !s.smooth) out += edgeLabels(s.points, false, null, undefined, s);
       else if (showDims || (present && s.name)) {
         const pts = s.points, k = Math.floor((pts.length - 1) / 2);
         const a = S(pts[k]), bb = S(pts[k + 1] || pts[k]);
@@ -1042,7 +1151,27 @@ function labelsSVG(present) {
       }
     }
   }
+  out += constraintsSVG(present);
   out += scaleBar(present);
+  return out;
+}
+
+const CON = '#7b3fbf';
+function constraintsSVG(present) {
+  if (ed.exporting) return '';
+  let out = '';
+  for (const { c, m, s } of constraintLines()) {
+    const sel = store.selectedId === s.id || store.selectedId === c.b.id;
+    if (present && !sel) continue;
+    const a = S(m.p1), b = S(m.p2);
+    const bad = K.conflicts.has(c.id);
+    const col = bad ? '#c62828' : CON;
+    const L = G.dist(a, b);
+    out += `<g opacity="${sel || !present ? 1 : 0.8}"><circle cx="${n2(a.x)}" cy="${n2(a.y)}" r="2.6" fill="${col}"/><circle cx="${n2(b.x)}" cy="${n2(b.y)}" r="2.6" fill="${col}"/>`;
+    if (L > 0.5) out += `<line x1="${n2(a.x)}" y1="${n2(a.y)}" x2="${n2(b.x)}" y2="${n2(b.y)}" stroke="${col}" stroke-width="${sel ? 1.8 : 1.2}" stroke-dasharray="5 3"/>`;
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    out += TXT(mx, my - 9, `${bad ? '⚠ ' : '⛓ '}${G.fmt(c.dist)} m`, { size: 11, weight: 700, fill: col, rot: L > 30 ? uprightAngle(a, b) : 0 }) + '</g>';
+  }
   return out;
 }
 
@@ -1118,8 +1247,16 @@ export function renderOverlay() {
       o += `<circle cx="${c.x}" cy="${c.y}" r="${sel.r * V().s}" fill="none" stroke="${ACC}" stroke-width="2" stroke-dasharray="6 4"/>`;
       o += `<line x1="${c.x}" y1="${c.y}" x2="${c.x + sel.r * V().s}" y2="${c.y}" stroke="${ACC}" stroke-width="1" stroke-dasharray="3 3"/>`;
     }
-    if (isEditable(sel)) for (const h of handlesOf(sel)) {
+    if (sel.type === 'poly' && sel.lk?.line) for (const e of Object.keys(sel.lk.line)) {
+      if (+e >= K.edgeCount(sel)) continue;
+      const a = S(sel.points[+e]), b = S(sel.points[(+e + 1) % sel.points.length]);
+      o += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#b45309" stroke-width="4" stroke-opacity="0.55" stroke-linecap="round"/>`;
+    }
+    if (isShown(sel)) for (const h of handlesOf(sel)) {
       const p = S(h.pt);
+      const fixed = (h.kind === 'vertex' && K.isLocked(sel, 'pts', h.idx)) || (h.kind === 'center' && K.isLocked(sel, 'c'));
+      if (fixed) { o += `<rect x="${p.x - 5}" y="${p.y - 5}" width="10" height="10" rx="1" fill="#b45309" stroke="#fff" stroke-width="1.5"/>`; continue; }
+      if (!isEditable(sel)) continue;
       o += h.kind === 'center'
         ? `<circle cx="${p.x}" cy="${p.y}" r="5" fill="#fff" stroke="${ACC}" stroke-width="2"/>`
         : `<rect x="${p.x - 4.5}" y="${p.y - 4.5}" width="9" height="9" rx="2" fill="#fff" stroke="${ACC}" stroke-width="2"/>`;
@@ -1156,8 +1293,9 @@ export function renderOverlay() {
       o += live(d.a, ed.cur);
     }
   }
+  if (ed.tool === 'dist') o += distOverlay();
   if (ed.tool === 'tree' && ed.mouseIn) o += `<circle cx="${c.x}" cy="${c.y}" r="${(ed.treeD / 2) * V().s}" fill="rgba(67,160,71,0.15)" stroke="${ACC}" stroke-dasharray="4 3"/>`;
-  if (ed.tool !== 'select' && ed.mouseIn) {
+  if (ed.tool !== 'select' && ed.tool !== 'dist' && ed.mouseIn) {
     const sn = ed.snap;
     if (sn && sn.kind !== 'grid') {
       const col = '#e65100';
@@ -1169,6 +1307,38 @@ export function renderOverlay() {
     o += `<path d="M${c.x - 14} ${c.y}H${c.x - 4}M${c.x + 4} ${c.y}H${c.x + 14}M${c.x} ${c.y - 14}V${c.y - 4}M${c.x} ${c.y + 4}V${c.y + 14}" stroke="#24311f" stroke-width="1"/>`;
   }
   $.overlay.innerHTML = o;
+}
+
+function featureSVG(ref, col, strong) {
+  const g = K.refGeom(ref);
+  const s = store.byId(ref.id);
+  if (!g || !s) return '';
+  if (ref.kind === 'rim') { const c = S(g.pt); return `<circle cx="${c.x}" cy="${c.y}" r="${s.r * V().s}" fill="none" stroke="${col}" stroke-width="${strong ? 3 : 2.5}"/>`; }
+  if (g.a) { const a = S(g.a), b = S(g.b); return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${col}" stroke-width="${strong ? 4 : 3.5}" stroke-linecap="round" opacity="0.85"/>`; }
+  const p = S(g.pt);
+  return `<circle cx="${p.x}" cy="${p.y}" r="7" fill="${strong ? col : '#fff'}" fill-opacity="${strong ? 0.25 : 0.9}" stroke="${col}" stroke-width="2.5"/>`;
+}
+
+function distOverlay() {
+  let o = '';
+  const d = ed.draft;
+  if (d?.a) o += featureSVG(d.a, '#2e7d32', true);
+  const h = ed.hover;
+  if (h && ed.mouseIn) {
+    o += featureSVG(h.ref, CON, false);
+    const c = S(ed.cur);
+    let txt = K.refLabel(h.ref);
+    if (d?.a) {
+      const m = K.measure({ a: d.a, b: h.ref, side: 0 });
+      if (m) {
+        const a = S(m.p1), b = S(m.p2);
+        o += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${CON}" stroke-width="1.5" stroke-dasharray="5 3"/>`;
+        txt += ` · Abstand ${G.fmt(m.cur)} m`;
+      }
+    }
+    o += TXT(c.x + 14, c.y + 20, txt, { size: 12, weight: 600, fill: CON, anchor: 'start' });
+  }
+  return o;
 }
 
 // ---------- Export ----------

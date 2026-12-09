@@ -3,6 +3,7 @@ import { store } from './state.js';
 import * as G from './geometry.js';
 import { layerQuantity, CALC, ROOFS } from './materials.js';
 import { LEVELS, levelOf, levelById, isShown } from './levels.js';
+import * as K from './constraints.js';
 import { shapeGeo } from './shopping.js';
 import { esc, toast } from './ui.js';
 import { setTool, duplicateSelected, deleteSelected, zoomFit, roofOf } from './editor.js';
@@ -26,6 +27,11 @@ export function initProps(panel, acts) {
 const TYPE = s => s.type === 'circle' ? 'Kreis' : s.type === 'dim' ? 'Bemaßung' : s.type === 'poly'
   ? (s.rect ? 'Rechteck' : s.smooth ? (s.closed ? 'Freiform-Fläche' : 'Freihand-Linie') : s.closed ? 'Fläche' : 'Linie') : 'Objekt';
 
+const LOCK = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+const lockBtn = (s, kind, i, label, title) => {
+  const on = K.isLocked(s, kind, i);
+  return `<button class="lk${on ? ' on' : ''}" data-act="lk" data-kind="${kind}" data-i="${i}" title="${title}${on ? ' – gesperrt, klicken zum Lösen' : ''}">${LOCK}${label}</button>`;
+};
 const inp = (k, v, attrs = '') => `<input data-k="${k}" value="${esc(v)}" ${attrs}>`;
 const numInp = (k, v, d = 2, attrs = '') => inp(k, G.fmt(v, d), `inputmode="decimal" class="num" ${attrs}`);
 const matOptions = cur => {
@@ -96,6 +102,7 @@ function shapePanel(s) {
     if (s.type === 'circle') {
       h += `<label>Radius</label><div class="unit-in">${numInp('r', s.r)}<span>m</span></div>`;
       h += `<label>Durchmesser</label><div class="unit-in">${numInp('d', s.r * 2)}<span>m</span></div>`;
+      h += `<label>Mittelpunkt</label><div>${lockBtn(s, 'c', 0, K.isLocked(s, 'c') ? 'fixiert' : 'fixieren', 'Position des Mittelpunkts sperren')}</div>`;
     }
     if (s.type === 'poly' && !s.closed) h += `<label>Breite</label><div class="unit-in">${numInp('width', (s.width || 0) * 100, 1)}<span>cm</span></div>`;
   }
@@ -138,17 +145,22 @@ function shapePanel(s) {
     </section>`;
   }
 
+  if (s.type !== 'dim') h += constraintsHTML(s);
+
   // Segmente
   if (s.type === 'poly' && !s.smooth) {
     const n = s.points.length, segs = n - 1 + (s.closed ? 1 : 0);
-    h += `<section><details ${n <= 8 ? 'open' : ''}><summary><h5>Segmente &amp; Punkte</h5></summary><table class="segs"><thead><tr><th>#</th><th>Länge m</th><th>Winkel °</th></tr></thead><tbody>`;
+    h += `<section><details ${n <= 8 ? 'open' : ''}><summary><h5>Segmente &amp; Punkte</h5></summary><table class="segs"><thead><tr><th>#</th><th>Länge m</th><th>Winkel °</th><th>Sperre</th></tr></thead><tbody>`;
     for (let i = 0; i < segs; i++) {
       const a = s.points[i], b = s.points[(i + 1) % n];
-      h += `<tr><td>${i + 1}</td><td>${numInp(`edge.${i}`, G.dist(a, b))}</td><td>${numInp(`eang.${i}`, G.angleDeg(a, b), 1)}</td></tr>`;
+      h += `<tr><td>${i + 1}</td><td>${numInp(`edge.${i}`, G.dist(a, b))}</td><td>${numInp(`eang.${i}`, G.angleDeg(a, b), 1)}</td>
+        <td class="lks">${lockBtn(s, 'len', i, 'L', `Länge von Kante ${i + 1} sperren`)}${lockBtn(s, 'line', i, 'Lage', `Lage von Kante ${i + 1} sperren – die Kante bleibt auf ihrer Linie`)}</td></tr>`;
     }
-    h += `</tbody></table><table class="segs"><thead><tr><th>Pkt</th><th>X</th><th>Y</th></tr></thead><tbody>`;
-    s.points.forEach((p, i) => { h += `<tr><td>${i + 1}</td><td>${numInp(`vx.${i}`, p.x)}</td><td>${numInp(`vy.${i}`, -p.y)}</td></tr>`; });
-    h += `</tbody></table><p class="muted tiny">Länge ändern verschiebt die folgenden Punkte mit – wie im CAD.</p></details></section>`;
+    h += `</tbody></table><table class="segs"><thead><tr><th>Pkt</th><th>X</th><th>Y</th><th>Sperre</th></tr></thead><tbody>`;
+    s.points.forEach((p, i) => { h += `<tr><td>${i + 1}</td><td>${numInp(`vx.${i}`, p.x)}</td><td>${numInp(`vy.${i}`, -p.y)}</td><td class="lks">${lockBtn(s, 'pts', i, 'fix', `Position von Punkt ${i + 1} sperren`)}</td></tr>`; });
+    const allFixed = s.points.every((_, i) => K.isLocked(s, 'pts', i));
+    h += `</tbody></table><div class="btnrow"><button class="btn sm ghost" data-act="lkall">${allFixed ? 'Alle Punkte lösen' : 'Alle Punkte fixieren'}</button></div>
+      <p class="muted tiny">Länge ändern verschiebt die folgenden Punkte mit – wie im CAD. <b>L</b> = Kantenlänge gesperrt, <b>Lage</b> = Kante bleibt auf ihrer Linie (Länge frei), <b>fix</b> = Punkt bleibt an seiner Position. Fixierte Punkte oder Kantenlagen verhindern das Verschieben des ganzen Objekts.</p></details></section>`;
   }
 
   h += `<div class="btnrow">
@@ -156,6 +168,27 @@ function shapePanel(s) {
     <button class="btn sm" data-act="front">Nach vorne</button>
     <button class="btn sm" data-act="back">Nach hinten</button>
     <button class="btn sm danger" data-act="del" title="Entf">Löschen</button></div>`;
+  return h;
+}
+
+function constraintsHTML(s) {
+  const cs = (store.project.constraints || []).filter(c => c.a.id === s.id || c.b.id === s.id);
+  let h = `<section><h5>Abstände &amp; Bindungen</h5>`;
+  if (cs.length) {
+    h += `<div class="cons">`;
+    for (const c of cs) {
+      const dep = c.a.id === s.id;
+      const bad = K.conflicts.has(c.id);
+      h += `<div class="con${bad ? ' bad' : ''}"><div class="con-txt">${dep
+        ? `<b>${esc(K.refLabel(c.a, false))}</b> → ${esc(K.refLabel(c.b))}`
+        : `<span class="muted">Bezug für</span> ${esc(K.refLabel(c.a))} <span class="muted">(${esc(K.refLabel(c.b, false))})</span>`}
+        ${bad ? '<small class="warn">Kann nicht eingehalten werden – das abhängige Objekt ist fixiert.</small>' : ''}</div>
+        <div class="unit-in">${numInp(`con.${c.id}`, c.dist)}<span>m</span></div>
+        <button class="icon-btn danger" data-act="cdel" data-id="${c.id}" title="Bindung lösen">✕</button></div>`;
+    }
+    h += `</div>`;
+  } else h += `<p class="muted tiny">Keine Bindungen. Lege fest, wie weit ein Punkt, die Mitte oder eine Kante von einem anderen Objekt, der Grundstücksgrenze oder einer Material-Fläche entfernt sein soll.</p>`;
+  h += `<button class="btn sm ghost" data-act="dist">+ Abstand festlegen (A)</button></section>`;
   return h;
 }
 
@@ -240,6 +273,7 @@ function onChange(e, live = false) {
       case 'name': s.name = val.trim(); break;
       case 'level': s.level = val; p.settings.levelHidden[val] = false; store.emit('settings'); break;
       case 'roof': s.roof = val; break;
+      case 'con': { const c = (p.constraints || []).find(x => x.id === b); if (c) c.dist = num(); break; }
       case 'color': s.color = val; break;
       case 'opacity': s.opacity = +val; break;
       case 'smooth': s.smooth = val; if (val) s.rect = false; break;
@@ -285,6 +319,8 @@ function onClick(e) {
     case 'calib': setTool('calib'); toast('Klicke zwei Punkte einer Strecke mit bekannter Länge'); return;
     case 'bgload': actions.importPlan?.(); return;
     case 'bgdel': store.checkpoint(); p.background = null; commit(); return;
+    case 'dist': setTool('dist'); return;
+    case 'cdel': store.checkpoint(); p.constraints = (p.constraints || []).filter(c => c.id !== b.dataset.id); commit(); toast('Bindung gelöst'); return;
   }
   if (!s) return;
   store.checkpoint();
@@ -310,7 +346,13 @@ function onClick(e) {
     }
     case 'rot90': G.rotateShape(s, 90); break;
     case 'close': s.closed = true; break;
-    case 'open': s.closed = false; if (s.width == null) s.width = 0.1; break;
+    case 'open': K.dropEdge(s, s.points.length - 1); s.closed = false; if (s.width == null) s.width = 0.1; break;
+    case 'lk': K.toggleLock(s, b.dataset.kind, +b.dataset.i); break;
+    case 'lkall': {
+      const all = s.points.every((_, i) => K.isLocked(s, 'pts', i));
+      s.points.forEach((_, i) => { if (K.isLocked(s, 'pts', i) === all) K.toggleLock(s, 'pts', i); });
+      break;
+    }
     default: store.undoStack.pop(); return;
   }
   commit();
