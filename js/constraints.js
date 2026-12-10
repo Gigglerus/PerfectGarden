@@ -321,6 +321,8 @@ export function addConstraint(a, b, dist, { align = null, mode = null, kind = nu
   if (kind) c.kind = kind;
   if (ref) c.ref = true;
   if (edge != null) c.edge = edge;
+  // neue Maße/Bindungen sichtbar machen, falls alle Maße ausgeblendet sind
+  if (kind !== 'attach' && store.project.settings.dimsVisible === false) { store.project.settings.dimsVisible = true; store.emit('settings'); }
   if (align) {
     const g = alignGeom(c);
     if (!g) return null;

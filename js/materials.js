@@ -13,7 +13,143 @@ export const PATTERNS = {
   paving: 'Pflaster', slabs: 'Platten', wood: 'Holzdielen', water: 'Wasser', concrete: 'Beton',
   plants: 'Bepflanzung', hedge: 'Hecke', tree: 'Baum/Strauch', roof: 'Gebäude/Dach', glass: 'Glas', carport: 'Carport (offen)',
   pool: 'Pool', hatch: 'Schraffur', plot: 'Grundstück',
+  conifer: 'Nadelbaum', fruit: 'Obstbaum', shrub: 'Strauch', veg: 'Gemüsebeet',
 };
+
+/** Muster, die als Einzelpflanze (Kreis mit Krone) gesetzt werden */
+export const TREE_PATTERNS = ['tree', 'conifer', 'fruit', 'shrub'];
+export const isTreePat = p => TREE_PATTERNS.includes(p);
+
+/** Kategorien des Pflanzen-Katalogs */
+export const PLANT_CATS = ['Laubbäume', 'Nadelbäume', 'Obstbäume', 'Sträucher', 'Hecken', 'Stauden & Blumen', 'Bodendecker', 'Gemüse & Kräuter', 'Pflanzen'];
+
+// Pflanzen-Katalog: [id, Name, Farbe, Kronen-Ø m, Preis €, Blüte/Frucht, Info]
+const TREES = {
+  Laubbäume: ['tree', [
+    ['feldahorn', 'Feldahorn', '#5f9e3a', 6, 120, null, 'bis 12 m, heimisch, schnittverträglich'],
+    ['kugelahorn', 'Kugel-Ahorn', '#6aa84f', 4, 180, null, 'kompakte Kugelkrone, 4–6 m'],
+    ['faecherahorn', 'Fächerahorn', '#b23a3a', 3, 90, null, 'rotes Laub, 2–4 m'],
+    ['winterlinde', 'Winterlinde', '#4f8f3a', 8, 150, '#fff59d', 'großer Hausbaum, bis 25 m'],
+    ['birke', 'Sand-Birke', '#8bc34a', 5, 90, null, 'lichte Krone, bis 20 m'],
+    ['rotbuche', 'Rotbuche', '#4caf50', 8, 130, null, 'bis 30 m'],
+    ['blutbuche', 'Blutbuche', '#7b3b3b', 8, 160, null, 'dunkelrotes Laub'],
+    ['eiche', 'Stieleiche', '#3f7d2c', 10, 150, null, 'sehr groß, langlebig'],
+    ['kastanie', 'Rosskastanie', '#2e7d32', 9, 160, '#ffffff', 'weiße Blütenkerzen'],
+    ['magnolie', 'Magnolie', '#9ccc65', 4, 120, '#f8bbd0', 'Blüte im April'],
+    ['zierkirsche', 'Japanische Zierkirsche', '#7cb342', 5, 110, '#f48fb1', 'rosa Frühjahrsblüte'],
+    ['zierapfel', 'Zierapfel', '#7cb342', 4, 90, '#f8bbd0', 'Blüte und kleine Früchte'],
+    ['felsenbirne', 'Felsenbirne', '#81c784', 3, 70, '#ffffff', 'Blüte, Beeren, Herbstfärbung'],
+    ['trompetenbaum', 'Kugel-Trompetenbaum', '#9ccc65', 4, 160, null, 'große Blätter, Kugelkrone'],
+    ['korkenzieherweide', 'Korkenzieherweide', '#a5d6a7', 5, 60, null, 'gedrehte Zweige'],
+    ['robinie', 'Kugel-Robinie', '#8bc34a', 4, 140, null, 'feines Laub, Kugelkrone'],
+  ]],
+  Nadelbäume: ['conifer', [
+    ['nordmanntanne', 'Nordmanntanne', '#1b5e20', 4, 90, null, 'immergrün, bis 20 m'],
+    ['fichte', 'Fichte', '#2e5e2e', 4, 60, null, 'bis 30 m'],
+    ['blaufichte', 'Blaufichte', '#5b8a8a', 4, 80, null, 'blausilbrige Nadeln'],
+    ['waldkiefer', 'Waldkiefer', '#4a6b3a', 5, 80, null, 'lichte Krone'],
+    ['schwarzkiefer', 'Schwarzkiefer', '#2f4f2f', 5, 90, null, 'robust, dunkel'],
+    ['bergkiefer', 'Berg-Kiefer (Latsche)', '#4a6b3a', 2.5, 50, null, 'niedrig, breit'],
+    ['laerche', 'Lärche', '#7fa650', 4, 70, null, 'wirft Nadeln im Herbst ab'],
+    ['eibe', 'Eibe', '#1e4d2b', 3, 70, '#d32f2f', 'schattenverträglich, giftig'],
+    ['thuja', 'Lebensbaum (Thuja)', '#3a6b35', 1.5, 40, null, 'schmal, immergrün'],
+    ['saeulenwacholder', 'Säulen-Wacholder', '#4b6b5b', 1, 35, null, 'sehr schmal'],
+    ['scheinzypresse', 'Scheinzypresse', '#3f6f4f', 2, 45, null, 'kegelförmig'],
+    ['zwergkiefer', 'Zwergkiefer (Kugel)', '#3f6b3a', 1.2, 40, null, 'für Kübel und Steingarten'],
+  ]],
+  Obstbäume: ['fruit', [
+    ['apfel', 'Apfelbaum (Halbstamm)', '#5d9b3a', 5, 60, '#d32f2f', 'z. B. Elstar, Boskoop'],
+    ['apfel_saeule', 'Säulenapfel', '#5d9b3a', 0.8, 35, '#d32f2f', 'für kleine Gärten und Kübel'],
+    ['birne', 'Birnbaum', '#5d8f3a', 5, 60, '#cddc39', 'z. B. Williams Christ'],
+    ['suesskirsche', 'Süßkirsche', '#4f8f3a', 6, 70, '#b71c1c', 'braucht Befruchter'],
+    ['sauerkirsche', 'Sauerkirsche', '#5d9b3a', 4, 55, '#c62828', 'z. B. Schattenmorelle'],
+    ['zwetschge', 'Zwetschge', '#5a8a3a', 4.5, 55, '#4a148c', 'selbstfruchtbar'],
+    ['mirabelle', 'Mirabelle', '#6a9a3a', 4, 55, '#fbc02d', 'gelbe Früchte'],
+    ['quitte', 'Quitte', '#6a9a3a', 4, 60, '#fdd835', 'duftende Früchte'],
+    ['aprikose', 'Aprikose', '#6a9a3a', 4, 65, '#ff9800', 'geschützter, warmer Platz'],
+    ['pfirsich', 'Pfirsich', '#6a9a3a', 3.5, 55, '#ff8a65', 'warmer Platz'],
+    ['walnuss', 'Walnuss', '#4f7f3a', 10, 120, '#8d6e63', 'sehr groß'],
+    ['feige', 'Feige', '#5d8f3a', 3, 45, '#6a1b9a', 'frostempfindlich'],
+  ]],
+  Sträucher: ['shrub', [
+    ['hortensie', 'Hortensie', '#6aa84f', 1.2, 25, '#90caf9', 'Halbschatten, Blüte Juni–Sept.'],
+    ['forsythie', 'Forsythie', '#7cb342', 2, 15, '#fdd835', 'gelbe Frühjahrsblüte'],
+    ['flieder', 'Flieder', '#6a9a3a', 2.5, 30, '#b39ddb', 'duftende Blüte im Mai'],
+    ['rhododendron', 'Rhododendron', '#2e6b3a', 1.5, 40, '#e91e63', 'saurer Boden, Halbschatten'],
+    ['buchskugel', 'Buchskugel', '#2e7d32', 0.6, 30, null, 'immergrün, formbar'],
+    ['kirschlorbeer', 'Kirschlorbeer (Solitär)', '#1b5e20', 1.5, 25, null, 'immergrün'],
+    ['holunder', 'Holunder', '#558b2f', 3, 20, '#fff9c4', 'Blüten und Beeren'],
+    ['haselnuss', 'Haselnuss', '#6a9a3a', 3, 20, '#a1887f', 'Nüsse, Vogelschutz'],
+    ['johannisbeere', 'Johannisbeere', '#6a9a3a', 1.2, 12, '#d32f2f', 'rot oder schwarz'],
+    ['stachelbeere', 'Stachelbeere', '#6a9a3a', 1, 12, '#9ccc65', 'Beerenobst'],
+    ['heidelbeere', 'Kulturheidelbeere', '#4a7a4a', 1, 15, '#3949ab', 'saurer Boden'],
+    ['himbeere', 'Himbeere', '#7cb342', 0.6, 6, '#e91e63', 'je Pflanze, Abstand 50 cm'],
+    ['strauchrose', 'Strauchrose', '#4f7f3a', 1.2, 20, '#e53935', 'öfterblühend'],
+    ['sommerflieder', 'Schmetterlingsflieder', '#7cb342', 2, 18, '#9575cd', 'Insektenmagnet'],
+    ['weigelie', 'Weigelie', '#6a9a3a', 1.8, 18, '#f48fb1', 'Blüte Mai–Juni'],
+    ['spierstrauch', 'Spierstrauch', '#7cb342', 1.5, 15, '#ffffff', 'weiße Blütenrispen'],
+    ['schneeball', 'Schneeball', '#6a9a3a', 2, 22, '#ffffff', 'weiße Blütenbälle'],
+    ['bambus', 'Bambus (horstig, Fargesia)', '#8bc34a', 1.5, 45, null, 'ohne Rhizomsperre'],
+    ['chinaschilf', 'Chinaschilf (Großgras)', '#a5b86a', 1.2, 15, '#e6d8a8', 'Sichtschutz im Sommer'],
+  ]],
+};
+const HEDGES = [
+  ['liguster_h', 'Liguster-Hecke', '#3f7d3a', 4, 3.5, 'wintergrün, schnell'],
+  ['hainbuche_h', 'Hainbuchen-Hecke', '#5d9b3a', 4, 4, 'heimisch, Laub bleibt lange'],
+  ['rotbuche_h', 'Rotbuchen-Hecke', '#4caf50', 4, 4.5, 'heimisch'],
+  ['thuja_h', 'Thuja-Hecke', '#2f5f2f', 3, 12, 'immergrün, dicht'],
+  ['kirschlorbeer_h', 'Kirschlorbeer-Hecke', '#1b5e20', 2, 20, 'immergrün, großblättrig'],
+  ['eibe_h', 'Eiben-Hecke', '#1e4d2b', 3, 25, 'immergrün, schattenverträglich'],
+  ['feldahorn_h', 'Feldahorn-Hecke', '#6aa84f', 4, 3, 'heimisch, robust'],
+  ['wildhecke', 'Wildstrauch-Hecke', '#6a9a3a', 2, 6, 'gemischt, vogelfreundlich'],
+  ['buchs_h', 'Buchs-Einfassung', '#2e7d32', 8, 4, 'niedrige Beeteinfassung'],
+];
+// [id, Name, Blattfarbe, Stk/m², Preis/Stk, Blütenfarbe, Info]
+const BEDS = {
+  'Stauden & Blumen': [
+    ['lavendel', 'Lavendel', '#9fae9a', 9, 4, '#9575cd', 'sonnig, duftend'],
+    ['beetrosen', 'Beetrosen', '#4f7f3a', 6, 9, '#e53935', 'öfterblühend'],
+    ['pfingstrose', 'Pfingstrosen', '#5d8f3a', 3, 12, '#f06292', 'langlebig'],
+    ['sonnenhut', 'Sonnenhut', '#6a9a3a', 7, 4, '#ffb300', 'Spätsommer'],
+    ['storchschnabel', 'Storchschnabel', '#6aa84f', 8, 4, '#7e57c2', 'pflegeleicht'],
+    ['funkien', 'Funkien (Schatten)', '#7cb342', 5, 6, '#c5e1a5', 'Blattschmuck'],
+    ['katzenminze', 'Katzenminze', '#8fa88a', 6, 4, '#7986cb', 'lange Blüte'],
+    ['ziersalbei', 'Zier-Salbei', '#7a9a6a', 8, 4, '#5e35b1', 'Bienenweide'],
+    ['rittersporn', 'Rittersporn', '#6a9a3a', 5, 6, '#3f51b5', 'hoch, blau'],
+    ['taglilien', 'Taglilien', '#6a9a3a', 5, 6, '#ff9800', 'robust'],
+    ['astern', 'Herbstastern', '#6a9a3a', 6, 4, '#ab47bc', 'Herbstblüher'],
+    ['ziergraeser', 'Ziergräser', '#b5b88a', 5, 5, '#e6d8a8', 'Struktur im Winter'],
+    ['farne', 'Farne (Schatten)', '#4caf50', 5, 6, null, 'für schattige Ecken'],
+    ['blumenzwiebeln', 'Blumenzwiebeln (Tulpen, Narzissen)', '#8bc34a', 50, 0.3, '#fdd835', 'Pflanzung im Herbst'],
+    ['sommerblumen', 'Sommerblumen (einjährig)', '#8bc34a', 16, 1.5, '#e91e63', 'Beet- und Balkonblumen'],
+  ],
+  Bodendecker: [
+    ['efeu', 'Efeu', '#2e5e2e', 8, 2.5, null, 'immergrün, Schatten'],
+    ['immergruen', 'Immergrün', '#3f7d3a', 10, 2, '#7986cb', 'Halbschatten'],
+    ['golderdbeere', 'Golderdbeere', '#6aa84f', 10, 2.5, '#fdd835', 'sonnig bis Halbschatten'],
+    ['thymian', 'Polster-Thymian', '#8a9a6a', 12, 2.5, '#ce93d8', 'sonnig, trittfest'],
+    ['ysander', 'Ysander (Dickmännchen)', '#3f7d3a', 12, 2, '#ffffff', 'Schatten'],
+    ['bodendeckerrosen', 'Bodendecker-Rosen', '#4f7f3a', 3, 8, '#f48fb1', 'sonnig'],
+  ],
+  'Gemüse & Kräuter': [
+    ['kraeuterbeet', 'Kräuterbeet', '#7a9a6a', 9, 3, '#b39ddb', 'Salbei, Thymian, Schnittlauch …'],
+    ['erdbeeren', 'Erdbeeren', '#5d9b3a', 8, 1.5, '#e53935', 'Abstand 30 cm'],
+  ],
+};
+
+function plantCatalog() {
+  const out = [];
+  for (const [cat, [pattern, list]] of Object.entries(TREES))
+    for (const [id, name, color, crown, price, bloom, info] of list)
+      out.push(M({ id, name, category: cat, calc: 'count', unit: 'Stk', color, pattern, crown, price, bloom, info }));
+  for (const [id, name, color, perM, price, info] of HEDGES)
+    out.push(M({ id, name: `${name} (${perM} Stk/m)`, category: 'Hecken', calc: 'length', unit: 'Stk', factor: perM, color, pattern: 'hedge', price, info }));
+  for (const [cat, list] of Object.entries(BEDS))
+    for (const [id, name, color, perM2, price, bloom, info] of list)
+      out.push(M({ id, name: `${name} (${perM2} Stk/m²)`, category: cat, calc: 'area', unit: 'Stk', factor: perM2, color, pattern: 'plants', price, bloom, info }));
+  out.push(M({ id: 'gemuesebeet', name: 'Gemüsebeet', category: 'Gemüse & Kräuter', calc: 'area', unit: 'm²', color: '#7a5a3a', pattern: 'veg', thickness: 0, price: 3, info: 'Fläche für Gemüse, Preis je m² für Saat/Jungpflanzen' }));
+  return out;
+}
 
 export const ROOFS = { gable: 'Satteldach', hip: 'Walmdach', pent: 'Pultdach', flat: 'Flachdach' };
 
@@ -51,7 +187,7 @@ export function defaultMaterials() {
     M({ id: 'wasser', name: 'Teich / Wasser', category: 'Wasser', unit: 'm³', color: '#4fa3d1', pattern: 'water', thickness: 80, density: 1, compaction: 1, price: 0 }),
     M({ id: 'staudenbeet', name: 'Staudenbeet (7 Stk/m²)', category: 'Pflanzen', calc: 'area', unit: 'Stk', factor: 7, color: '#9ccc65', pattern: 'plants', price: 4.5 }),
     M({ id: 'hecke', name: 'Heckenpflanzen (3 Stk/m)', category: 'Pflanzen', calc: 'length', unit: 'Stk', factor: 3, color: '#2e7d32', pattern: 'hedge', price: 8 }),
-    M({ id: 'baum', name: 'Baum / Strauch', category: 'Pflanzen', calc: 'count', unit: 'Stk', color: '#43a047', pattern: 'tree', price: 80 }),
+    M({ id: 'baum', name: 'Baum / Strauch (allgemein)', category: 'Pflanzen', calc: 'count', unit: 'Stk', color: '#43a047', pattern: 'tree', crown: 3, price: 80 }),
     M({ id: 'rasenkante', name: 'Rasenkante Metall', category: 'Einfassung', calc: 'length', unit: 'm', color: '#546e7a', waste: 5, price: 12 }),
     M({ id: 'bordstein', name: 'Rasenbordstein 100 cm', category: 'Einfassung', calc: 'length', unit: 'Stk', color: '#9e9e9e', waste: 3, price: 6 }),
     M({ id: 'zaun', name: 'Zaun', category: 'Einfassung', calc: 'length', unit: 'm', color: '#5d4037', price: 40 }),
@@ -61,6 +197,7 @@ export function defaultMaterials() {
     M({ id: 'bank', name: 'Gartenbank', category: 'Bauten', calc: 'count', unit: 'Stk', color: '#9c7048', pattern: 'wood', price: 250 }),
     M({ id: 'pergola', name: 'Pergola', category: 'Bauten', calc: 'count', unit: 'Stk', color: '#b08a62', pattern: 'carport', price: 900 }),
     M({ id: 'spiel', name: 'Spielgerät / Sandkasten', category: 'Bauten', calc: 'count', unit: 'Stk', color: '#e0b25a', pattern: 'sand', price: 400 }),
+    ...plantCatalog(),
   ];
 }
 
@@ -136,11 +273,11 @@ export function rng(seed) {
 
 // ---------- Texturen (SVG-Pattern in Metern) ----------
 
-export const patternId = (kind, color) => `pt-${kind}-${(color || '#999').replace('#', '')}`;
+export const patternId = (kind, color, bloom) => `pt-${kind}-${(color || '#999').replace('#', '')}${bloom ? '-' + bloom.replace('#', '') : ''}`;
 
 const f3 = v => Math.round(v * 1000) / 1000;
 
-export function patternSVG(id, kind, c) {
+export function patternSVG(id, kind, c, bloom = null) {
   const R = rng(hashStr(id));
   const dk = shade(c, -0.22), dk2 = shade(c, -0.4), lt = shade(c, 0.18), lt2 = shade(c, 0.38);
   const pick = arr => arr[Math.floor(R() * arr.length)];
@@ -223,11 +360,20 @@ export function patternSVG(id, kind, c) {
       return P(w, w, s);
     }
     case 'plants':
-    case 'tree': {
+    case 'tree': case 'conifer': case 'fruit': case 'shrub': {
       const w = 0.7;
       for (let i = 0; i < 14; i++) s += `<circle cx="${f3(R() * w)}" cy="${f3(R() * w)}" r="${f3(0.05 + R() * 0.08)}" fill="${pick([dk, lt, c, dk2])}" opacity="0.9"/>`;
-      const flowers = ['#f48fb1', '#fff59d', '#ffffff', '#ce93d8'];
-      for (let i = 0; i < 10; i++) s += `<circle cx="${f3(R() * w)}" cy="${f3(R() * w)}" r="${f3(0.012 + R() * 0.012)}" fill="${pick(flowers)}"/>`;
+      const flowers = bloom ? [bloom, bloom, shade(bloom, 0.3), shade(bloom, -0.15)] : kind === 'plants' ? ['#f48fb1', '#fff59d', '#ffffff', '#ce93d8'] : [];
+      if (flowers.length) for (let i = 0; i < (bloom ? 16 : 10); i++) s += `<circle cx="${f3(R() * w)}" cy="${f3(R() * w)}" r="${f3(0.014 + R() * 0.014)}" fill="${pick(flowers)}"/>`;
+      return P(w, w, s);
+    }
+    case 'veg': {
+      // Gemüsereihen auf Erde
+      const w = 0.6;
+      for (let row = 0; row < 2; row++) for (let i = 0; i < 6; i++) {
+        const x = 0.05 + i * 0.1, y = 0.15 + row * 0.3;
+        s += `<circle cx="${f3(x)}" cy="${f3(y)}" r="${f3(0.035 + R() * 0.015)}" fill="${pick(['#7cb342', '#558b2f', '#9ccc65'])}"/>`;
+      }
       return P(w, w, s);
     }
     case 'hedge': {

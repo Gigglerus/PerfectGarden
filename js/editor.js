@@ -1,7 +1,7 @@
 // SVG-Zeichenfläche mit CAD-Werkzeugen, Fang, Ortho und Maßeingabe
 import { store, uid } from './state.js';
 import * as G from './geometry.js';
-import { patternId, patternSVG, treeGradient, shade, rng } from './materials.js';
+import { patternId, patternSVG, treeGradient, shade, rng, isTreePat } from './materials.js';
 import { dialog, toast, esc } from './ui.js';
 import { isShown, isEditable, orderedShapes, levelOf, levelById, levelLocked } from './levels.js';
 import * as K from './constraints.js';
@@ -11,13 +11,13 @@ const FONT = 'Inter, Segoe UI, system-ui, sans-serif';
 
 export const ed = {
   tool: 'select', draft: null, raw: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, snap: null, drag: null,
-  shift: false, alt: false, space: false, mouseIn: false, treeD: 1.5, exporting: false, vw: 800, vh: 600, hover: null,
+  shift: false, alt: false, space: false, mouseIn: false, treeD: 1.5, pathW: 1.2, exporting: false, vw: 800, vh: 600, hover: null,
 };
 
 let svg, $ = {}, cmd, hintEl, coordEl, onTool = () => {};
 
-const TOOLS = ['select', 'line', 'poly', 'rect', 'circle', 'free', 'tree', 'dim', 'dist', 'calib'];
-const KEYS = { v: 'select', l: 'line', p: 'poly', r: 'rect', c: 'circle', f: 'free', b: 'tree', d: 'dim', a: 'dist' };
+const TOOLS = ['select', 'line', 'poly', 'rect', 'circle', 'free', 'path', 'tree', 'dim', 'dist', 'calib'];
+const KEYS = { v: 'select', l: 'line', p: 'poly', r: 'rect', c: 'circle', f: 'free', w: 'path', b: 'tree', d: 'dim', a: 'dist' };
 
 // ---------- Ansicht ----------
 const V = () => store.project.view;
@@ -84,6 +84,7 @@ function updateHint() {
     poly: d ? 'Nächster Punkt: klicken oder Länge / Länge<Winkel / @dx;dy eingeben · Startpunkt anklicken oder Enter = Fläche schließen' : 'Fläche: Startpunkt klicken oder x;y eingeben',
     rect: d ? 'Gegenüberliegende Ecke klicken oder Maße eingeben: Breite x Tiefe (z. B. 4x3)' : 'Rechteck: erste Ecke klicken oder x;y eingeben',
     circle: d ? 'Radius klicken oder eingeben (d3 = Durchmesser 3 m)' : 'Kreis: Mittelpunkt klicken oder x;y eingeben',
+    path: d?.type === 'path' ? `Weg (Breite ${G.fmt(ed.pathW)} m): nächsten Punkt der Mittellinie klicken · am Ende Punkt/Kante eines Objekts anklicken = Anschluss · Enter/Rechtsklick = fertig · U = Punkt zurück` : `Weg zeichnen (Breite ${G.fmt(ed.pathW)} m – Zahl tippen ändert sie): Startpunkt der Mittellinie – frei oder auf Punkt/Mitte/Kante eines Objekts`,
     free: 'Freihand: mit gedrückter Maustaste zeichnen · Ende nahe am Start = geschlossene Fläche',
     tree: `Pflanze setzen: klicken · Kronendurchmesser ${G.fmt(ed.treeD)} m (Zahl eingeben zum Ändern)`,
     dim: (store.project.settings.dimDrive !== false ? 'Verändernde Bemaßung' : 'Anzeigende Bemaßung') + (d ? ': zweiten Punkt, Mitte oder Kante klicken' : ': ersten Punkt, Mitte oder Kante eines Objekts klicken (freie Punkte = einfaches Maß)') + ' · Umschalten unten rechts',
@@ -224,14 +225,16 @@ function handleAt(s, sp) {
 function pickMaterial(kind) {
   const p = store.project;
   let m = store.mat(store.activeMaterial) || p.materials[0];
-  if (kind === 'tree' && m.calc !== 'count' && m.pattern !== 'tree') m = p.materials.find(x => x.calc === 'count') || m;
+  if (kind === 'tree' && !isTreePat(m.pattern)) m = p.materials.find(x => isTreePat(x.pattern)) || m;
+  // Weg: nur Belagsmaterial (Volumen/Fläche, keine Pflanzen/Gebäude), sonst Zierkies
+  if (kind === 'path' && (!['volume', 'area'].includes(m.calc) || ['plants', 'veg', 'grass', 'water', 'roof', 'plot'].includes(m.pattern) || isTreePat(m.pattern))) m = store.mat('zierkies') || m;
   return m;
 }
 
 function addShape(base, kind) {
   const m = pickMaterial(kind);
   const st = store.project.settings;
-  const level = kind === 'tree' ? 'pflanzen' : st.activeLevel;
+  const level = kind === 'tree' ? 'pflanzen' : kind === 'path' ? 'belaege' : st.activeLevel;
   if (st.levelHidden?.[level]) { st.levelHidden[level] = false; store.emit('settings'); }
   const s = {
     id: uid(), name: '', hidden: false, locked: false, opacity: 1, color: null, excavate: false, level,
@@ -300,6 +303,7 @@ export function finishDraft(forceClose) {
     const closed = forceClose === true || d.type === 'poly';
     createPath(d.points, closed && d.points.length >= 3);
   }
+  if (d.type === 'path') createWay(d);
   updateHint();
   render();
 }
@@ -308,7 +312,7 @@ function addPathPoint(p) {
   const d = ed.draft;
   if (!d) { ed.draft = { type: ed.tool, points: [p] }; return; }
   const pts = d.points;
-  if (pts.length >= 3 && G.dist(S(p), S(pts[0])) < 8) { finishDraft(true); return; }
+  if (d.type !== 'path' && pts.length >= 3 && G.dist(S(p), S(pts[0])) < 8) { finishDraft(true); return; }
   if (same(pts[pts.length - 1], p)) return;
   pts.push(p);
 }
@@ -325,6 +329,7 @@ function createCircle(c, r, kind) {
 
 function createDim(a, b) {
   if (same(a, b)) return;
+  if (store.project.settings.dimsVisible === false) { store.project.settings.dimsVisible = true; store.emit('settings'); }
   addShape({ type: 'dim', a, b });
 }
 
@@ -374,13 +379,14 @@ function onDown(e) {
   svg.setPointerCapture(e.pointerId);
   if (ed.tool === 'select') return selectDown(e, raw);
   if (ed.tool === 'dist') return distDown(raw);
-  const lv = ed.tool === 'tree' ? 'pflanzen' : store.project.settings.activeLevel;
+  const lv = ed.tool === 'tree' ? 'pflanzen' : ed.tool === 'path' ? 'belaege' : store.project.settings.activeLevel;
   if (ed.tool !== 'calib' && levelLocked(lv)) { toast(`Ebene „${levelById(lv).name}“ ist gesperrt – zum Zeichnen links entsperren`, 'warn'); return; }
 
   const d = ed.draft;
   const p = snapPoint(raw, { base: lastPoint() });
   switch (ed.tool) {
     case 'line': case 'poly': addPathPoint(p); break;
+    case 'path': wayDown(raw, p); break;
     case 'rect': if (!d) ed.draft = { type: 'rect', a: p }; else { ed.draft = null; createRect(d.a, p); } break;
     case 'circle': if (!d) ed.draft = { type: 'circle', c: p }; else { ed.draft = null; createCircle(d.c, G.dist(d.c, p)); } break;
     case 'tree': createCircle(p, ed.treeD / 2, 'tree'); break;
@@ -406,6 +412,45 @@ function nearestVertex(s, p) {
   let best = hs[0]?.pt || p, bd = Infinity;
   for (const h of hs) { const d = G.dist(h.pt, p); if (d < bd) { bd = d; best = h.pt; } }
   return { ...best };
+}
+
+// ---------- Weg als Spline ----------
+// Anschluss-Bezug unter dem Cursor: Punkt, Mitte oder Kante eines Objekts (kein Kreisrand)
+function wayFeature(raw) {
+  const shapes = orderedShapes().slice().reverse().filter(s => isShown(s) && !(s.path && ed.draft?.type === 'path'));
+  const f = K.featureAt(raw, 10 / V().s, shapes);
+  return f && f.ref.kind !== 'rim' ? f : null;
+}
+
+function wayDown(raw, p) {
+  const f = wayFeature(raw);
+  const pt = f ? G.rp(featurePoint(f, raw)) : p;
+  const d = ed.draft;
+  if (!d) { ed.draft = { type: 'path', points: [pt], refs: [f?.ref || null] }; return; }
+  if (same(d.points[d.points.length - 1], pt)) return;
+  d.points.push(pt); (d.refs ||= []).push(f?.ref || null);
+}
+
+function createWay(d) {
+  const pts = dedupe(d.points);
+  if (pts.length < 2) return;
+  const refs = d.refs || [];
+  const s = addShape({ type: 'poly', points: pts, closed: false, smooth: pts.length > 2, path: true, width: ed.pathW }, 'path');
+  // Start- und Endpunkt an Referenzpunkte/-kanten anbinden
+  const r0 = refs[0], r1 = refs[d.points.length - 1];
+  let n = 0;
+  if (r0 && r0.id !== s.id) { K.addConstraint({ id: s.id, kind: 'vertex', idx: 0 }, r0, 0, { mode: 'point', kind: 'attach' }); n++; }
+  if (r1 && r1.id !== s.id) { K.addConstraint({ id: s.id, kind: 'vertex', idx: pts.length - 1 }, r1, 0, { mode: 'point', kind: 'attach' }); n++; }
+  store.changed();
+  toast(`Weg ${G.fmt(G.shapeLength(s))} m × ${G.fmt(ed.pathW)} m angelegt${n ? ` – ${n === 2 ? 'beide Enden' : 'ein Ende'} angeschlossen` : ''}`, 'ok');
+}
+
+/** Kantengerade, an der ein Wegende angeschlossen ist (für den Anschnitt) */
+function wayEndLine(s, idx) {
+  const c = (store.project.constraints || []).find(c => c.kind === 'attach' && c.a.id === s.id && c.a.idx === idx);
+  if (!c || c.b.kind !== 'edge') return null;
+  const g = K.refGeom(c.b);
+  return g?.a ? g : null;
 }
 
 // ---------- Bemaßung (verändernd / anzeigend) ----------
@@ -544,6 +589,7 @@ async function distDialog(a, bClicked) {
 // Maßlinien der Bindungen (Weltkoordinaten)
 function constraintLines() {
   const out = [];
+  if (store.project.settings.dimsVisible === false) return out;
   for (const c of store.project.constraints || []) {
     const s = store.byId(c.a.id);
     if (!s || !isShown(s)) continue;
@@ -578,7 +624,7 @@ function selectDown(e, raw) {
     return;
   }
   for (const { c, m } of constraintLines()) {
-    if (G.closestOnSeg(sp, S(m.p1), S(m.p2)).d < 6) { store.selectCon(c.id); return; }
+    if (c.kind !== 'attach' && G.closestOnSeg(sp, S(m.p1), S(m.p2)).d < 6) { store.selectCon(c.id); return; }
   }
   if (hit) {
     if (!store.isSel(hit.id)) store.select(hit.id);
@@ -621,6 +667,7 @@ function onMove(e) {
     return;
   }
   if (ed.tool === 'dist') { ed.cur = raw; ed.hover = distFeature(raw); }
+  else if (ed.tool === 'path') { ed.hover = wayFeature(raw); ed.cur = ed.hover ? featurePoint(ed.hover, raw) : snapPoint(raw, { base: lastPoint() }); }
   else if (ed.tool === 'dim') { ed.hover = dimFeature(raw); ed.cur = ed.hover ? featurePoint(ed.hover, raw) : snapPoint(raw, { base: lastPoint() }); }
   else if (ed.tool !== 'select') ed.cur = snapPoint(raw, { base: lastPoint() });
   else ed.cur = raw;
@@ -871,6 +918,7 @@ function refreshCursor() {
 function undoPoint() {
   const d = ed.draft;
   d.points.pop();
+  d.refs?.pop();
   if (!d.points.length) ed.draft = null;
   updateHint();
   renderOverlay();
@@ -1005,6 +1053,10 @@ export function runCommand(text) {
   if (d?.points && ['u', 'z', 'undo'].includes(low)) { undoPoint(); return; }
   const bad = () => toast(`Eingabe nicht verstanden: „${text}“`, 'warn');
 
+  if (t === 'path' && !d) {
+    const n = G.parseNum(text);
+    if (isFinite(n) && n > 0 && !/[;x<@]/.test(text)) { ed.pathW = n; store.emit('pathW'); updateHint(); renderOverlay(); toast(`Wegbreite ${G.fmt(n)} m`); return; }
+  }
   if (t === 'tree') {
     const n = G.parseNum(text);
     if (isFinite(n) && n > 0 && !/[;x<@]/.test(text)) { ed.treeD = n; updateHint(); renderOverlay(); return; }
@@ -1038,6 +1090,7 @@ export function runCommand(text) {
   ed.cur = p;
   switch (t) {
     case 'line': case 'poly': addPathPoint(p); break;
+    case 'path': if (!d) ed.draft = { type: 'path', points: [p], refs: [null] }; else if (!same(d.points[d.points.length - 1], p)) { d.points.push(p); (d.refs ||= []).push(null); } break;
     case 'rect': ed.draft = { type: 'rect', a: p }; break;
     case 'circle': ed.draft = { type: 'circle', c: p }; break;
     case 'dim': if (!d) ed.draft = { type: 'dim', a: p }; else { ed.draft = null; createDim(d.a, p); } break;
@@ -1084,11 +1137,11 @@ function fillFor(s, present, need) {
   const color = s.color || m?.color || '#9e9e9e';
   const pat = m?.pattern || 'none';
   if (present && pat !== 'none') {
-    const id = patternId(pat, color);
-    if (!need.has(id)) need.set(id, patternSVG(id, pat, color));
-    return { fill: `url(#${id})`, color, pat };
+    const id = patternId(pat, color, m?.bloom);
+    if (!need.has(id)) need.set(id, patternSVG(id, pat, color, m?.bloom));
+    return { fill: `url(#${id})`, color, pat, bloom: m?.bloom };
   }
-  return { fill: color, color, pat };
+  return { fill: color, color, pat, bloom: m?.bloom };
 }
 
 const ROOF_DEFAULT = { haus: 'gable', gartenhaus_b: 'gable', gartenhaus: 'gable', garage: 'flat', nebengebaeude: 'flat' };
@@ -1168,33 +1221,73 @@ function shapeSVG(s, present, need) {
       return `<g opacity="${op}"><path d="${d}" fill="${fill}" fill-opacity="${present || isBuilding ? (pat === 'glass' ? 0.8 : 1) : 0.6}" stroke="${stroke}" stroke-width="${present ? 1.2 : 1.5}"${dash} vector-effect="non-scaling-stroke" stroke-linejoin="round"${shadow}/>`
         + (isBuilding ? roofSVG(s, stroke, pat) : '') + `</g>`;
     }
+    if (s.path) {
+      // Weg: Fläche aus der Mittellinie, Enden an Kanten angeschnitten
+      const center = s.smooth ? G.flattenSmooth(s.points, false) : s.points;
+      const poly = G.pathOutline(center, Math.max(s.width || 1, 0.05), wayEndLine(s, 0), wayEndLine(s, s.points.length - 1));
+      const pd = G.lineD(poly, true);
+      return `<g opacity="${op}"><path d="${pd}" fill="${fill}" fill-opacity="${present ? 1 : 0.6}" stroke="${stroke}" stroke-width="${present ? 1.2 : 1.5}" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`
+        + (present ? '' : `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1" vector-effect="non-scaling-stroke" stroke-dasharray="10 4 2 4" opacity="0.8"/>`) + '</g>';
+    }
     const w = Math.max(s.width || 0.05, 0.005);
     return `<g opacity="${op}"><path d="${d}" fill="none" stroke="${present ? fill : color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"${present && pat === 'hedge' ? ' filter="url(#pg-shadow-l)"' : ''}/>`
       + `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1" vector-effect="non-scaling-stroke" stroke-dasharray="${present ? 'none' : '6 3'}" opacity="${present ? 0.35 : 0.9}"/></g>`;
   }
   if (s.type === 'circle') {
-    if (pat === 'tree') {
-      if (!present) {
-        const k = s.r * 0.18;
-        return `<g opacity="${op}"><circle cx="${s.cx}" cy="${s.cy}" r="${s.r}" fill="${color}" fill-opacity="0.45" stroke="${stroke}" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-dasharray="4 3"/>`
-          + `<path d="M${s.cx - k} ${s.cy}H${s.cx + k}M${s.cx} ${s.cy - k}V${s.cy + k}" stroke="${stroke}" stroke-width="1.2" vector-effect="non-scaling-stroke"/></g>`;
-      }
-      const gid = 'tg-' + color.replace('#', '');
-      if (!need.has(gid)) need.set(gid, treeGradient(gid, color));
-      const R = rng(parseInt(s.id.replace(/[^0-9a-z]/gi, '').slice(0, 7), 36) || 7);
-      let blobs = '';
-      const n = 9;
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2 + R() * 0.5;
-        const rr = s.r * (0.34 + R() * 0.1), dd = s.r - rr * 0.95;
-        blobs += `<circle cx="${s.cx + Math.cos(a) * dd}" cy="${s.cy + Math.sin(a) * dd}" r="${rr}" fill="url(#${gid})"/>`;
-      }
-      return `<g opacity="${op}" filter="url(#pg-shadow)">${blobs}<circle cx="${s.cx}" cy="${s.cy}" r="${s.r * 0.62}" fill="url(#${gid})"/>`
-        + `<circle cx="${s.cx}" cy="${s.cy}" r="${Math.max(s.r * 0.06, 0.03)}" fill="${shade(color, -0.5)}" opacity="0.5"/></g>`;
-    }
+    if (isTreePat(pat)) return plantSVG(s, pat, color, stroke, op, present, need, topMat(s)?.bloom);
     return `<circle cx="${s.cx}" cy="${s.cy}" r="${s.r}" fill="${fill}" fill-opacity="${present ? 1 : 0.6}" stroke="${stroke}" stroke-width="${present ? 1 : 1.5}" vector-effect="non-scaling-stroke" opacity="${op}"/>`;
   }
   return '';
+}
+
+// Einzelpflanze in Draufsicht: Laubbaum, Nadelbaum, Obstbaum, Strauch
+function plantSVG(s, pat, color, stroke, op, present, need, bloom) {
+  const { cx, cy, r } = s;
+  const R = rng(parseInt(s.id.replace(/[^0-9a-z]/gi, '').slice(0, 7), 36) || 7);
+  if (!present) {
+    // Planzeichen: Kronenumriss + Stammkreuz, Nadelbaum mit Zacken, Obstbaum mit Punkten
+    const k = r * 0.18;
+    let o = `<g opacity="${op}">`;
+    if (pat === 'conifer') {
+      const n = 14; let d = '';
+      for (let i = 0; i <= 2 * n; i++) { const a = (i / (2 * n)) * Math.PI * 2, rr = i % 2 ? r * 0.78 : r; d += `${i ? 'L' : 'M'}${cx + Math.cos(a) * rr} ${cy + Math.sin(a) * rr}`; }
+      o += `<path d="${d}Z" fill="${color}" fill-opacity="0.45" stroke="${stroke}" stroke-width="1.3" vector-effect="non-scaling-stroke"/>`;
+    } else o += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}" fill-opacity="0.45" stroke="${stroke}" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-dasharray="${pat === 'shrub' ? '2 2' : '4 3'}"/>`;
+    if (pat === 'fruit' && bloom) for (let i = 0; i < 5; i++) { const a = R() * 6.28, d = r * (0.3 + R() * 0.45); o += `<circle cx="${cx + Math.cos(a) * d}" cy="${cy + Math.sin(a) * d}" r="${Math.max(r * 0.07, 0.04)}" fill="${bloom}"/>`; }
+    return o + `<path d="M${cx - k} ${cy}H${cx + k}M${cx} ${cy - k}V${cy + k}" stroke="${stroke}" stroke-width="1.2" vector-effect="non-scaling-stroke"/></g>`;
+  }
+  const gid = 'tg-' + color.replace('#', '');
+  if (!need.has(gid)) need.set(gid, treeGradient(gid, color));
+  let o = `<g opacity="${op}" filter="url(#pg-shadow)">`;
+  if (pat === 'conifer') {
+    // Nadelbaum: Stern aus Zweigen, radiale Linien
+    const n = 16; let d = '';
+    for (let i = 0; i <= 2 * n; i++) { const a = (i / (2 * n)) * Math.PI * 2 + R() * 0.05, rr = i % 2 ? r * (0.62 + R() * 0.08) : r * (0.95 + R() * 0.05); d += `${i ? 'L' : 'M'}${cx + Math.cos(a) * rr} ${cy + Math.sin(a) * rr}`; }
+    o += `<path d="${d}Z" fill="url(#${gid})"/>`;
+    let lines = '';
+    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; lines += `M${cx} ${cy}L${cx + Math.cos(a) * r * 0.9} ${cy + Math.sin(a) * r * 0.9}`; }
+    o += `<path d="${lines}" stroke="${shade(color, -0.35)}" stroke-width="${Math.max(r * 0.03, 0.015)}" opacity="0.6"/>`;
+    o += `<circle cx="${cx}" cy="${cy}" r="${r * 0.4}" fill="${shade(color, 0.15)}" opacity="0.35"/>`;
+  } else {
+    // Laubbaum / Obstbaum / Strauch: Kronen-Blasen
+    const n = pat === 'shrub' ? 7 : 9, sz = pat === 'shrub' ? 0.4 : 0.34;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + R() * 0.5;
+      const rr = r * (sz + R() * 0.1), dd = r - rr * 0.95;
+      o += `<circle cx="${cx + Math.cos(a) * dd}" cy="${cy + Math.sin(a) * dd}" r="${rr}" fill="url(#${gid})"/>`;
+    }
+    o += `<circle cx="${cx}" cy="${cy}" r="${r * 0.62}" fill="url(#${gid})"/>`;
+    if (bloom) {
+      // Blüten (Strauch/Zierbaum) bzw. Früchte (Obstbaum)
+      const cnt = pat === 'fruit' ? 9 : 14, fr = pat === 'fruit' ? 0.075 : 0.05;
+      for (let i = 0; i < cnt; i++) {
+        const a = R() * Math.PI * 2, d = r * Math.sqrt(R()) * 0.82;
+        o += `<circle cx="${cx + Math.cos(a) * d}" cy="${cy + Math.sin(a) * d}" r="${Math.max(r * fr, 0.025)}" fill="${bloom}" stroke="${shade(bloom, -0.3)}" stroke-width="${Math.max(r * 0.01, 0.004)}"/>`;
+      }
+    }
+    if (pat !== 'shrub') o += `<circle cx="${cx}" cy="${cy}" r="${Math.max(r * 0.06, 0.03)}" fill="${shade(color, -0.5)}" opacity="0.5"/>`;
+  }
+  return o + '</g>';
 }
 
 const TXT = (x, y, str, { size = 12, weight = 500, fill = '#24311f', anchor = 'middle', rot = 0, halo = '#ffffff' } = {}) =>
@@ -1252,12 +1345,12 @@ function labelsSVG(present) {
     const m = topMat(s);
     const b = G.shapeBBox(s);
     const sw = (b.maxX - b.minX) * V().s, sh = (b.maxY - b.minY) * V().s;
-    const showDims = (st.showDims || sel) && !ed.exporting;
+    const showDims = (st.showDims || sel) && !ed.exporting && st.dimsVisible !== false;
     if (G.isClosed(s)) {
       const c = G.shapeCenter(s);
       const sc = S(c);
       const A = G.shapeArea(s);
-      const isTree = m?.pattern === 'tree' && s.type === 'circle';
+      const isTree = isTreePat(m?.pattern) && s.type === 'circle';
       if (levelOf(s) === 'grundstueck') {
         // Grundstücksbeschriftung unten links außerhalb, damit sie nicht unter anderen Flächen liegt
         const bl = S({ x: b.minX, y: b.maxY });
@@ -1292,10 +1385,15 @@ function labelsSVG(present) {
 
 const CON = '#7b3fbf';
 function constraintsSVG(present) {
+  if (store.project.settings.dimsVisible === false) return '';
   let out = '';
   const dot = (p, col) => `<circle cx="${n2(p.x)}" cy="${n2(p.y)}" r="2.6" fill="${col}"/>`;
   const dline = (p, q, col, w) => G.dist(p, q) > 0.5 ? `<line x1="${n2(p.x)}" y1="${n2(p.y)}" x2="${n2(q.x)}" y2="${n2(q.y)}" stroke="${col}" stroke-width="${w}" stroke-dasharray="5 3"/>` : '';
   for (const { c, m, s } of constraintLines()) {
+    if (c.kind === 'attach') {
+      if (store.isSel(s.id) && !ed.exporting) { const q = S(m.p2); out += `<rect x="${n2(q.x - 5)}" y="${n2(q.y - 5)}" width="10" height="10" transform="rotate(45 ${n2(q.x)} ${n2(q.y)})" fill="#7b3fbf" stroke="#fff" stroke-width="1.5"/>`; }
+      continue;
+    }
     if (c.kind === 'dim') { out += assocDimSVG(c, m); continue; }
     if (ed.exporting) continue;
     const sel = store.isSel(s.id) || store.isSel(c.b.id) || store.selCon === c.id;
@@ -1441,7 +1539,14 @@ export function renderOverlay() {
     return TXT((sa.x + sb.x) / 2, (sa.y + sb.y) / 2 - 12, `${G.fmt(L)} m · ${G.fmt(G.angleDeg(a, b), 1)}°`, { size: 12, weight: 600, fill: ACC, rot: uprightAngle(sa, sb) });
   };
   if (d) {
-    if (d.points && d.type !== 'free') {
+    if (d.type === 'path') {
+      const pts = [...d.points, ed.cur];
+      const center = pts.length > 2 ? G.flattenSmooth(pts, false) : pts;
+      o += `<path d="${G.lineD(center.map(S), false)}" fill="none" stroke="${ACC}" stroke-opacity="0.22" stroke-width="${ed.pathW * V().s}" stroke-linejoin="round"/>`;
+      o += `<path d="${G.lineD(center.map(S), false)}" fill="none" stroke="${ACC}" stroke-width="2" stroke-dasharray="10 4 2 4"/>`;
+      d.points.forEach((p, i) => { const q = S(p); o += `<circle cx="${q.x}" cy="${q.y}" r="${d.refs?.[i] ? 5 : 3.5}" fill="${d.refs?.[i] ? '#7b3fbf' : ACC}" stroke="#fff" stroke-width="1.5"/>`; });
+      o += live(d.points[d.points.length - 1], ed.cur);
+    } else if (d.points && d.type !== 'free') {
       const pts = [...d.points, ed.cur];
       o += `<path d="${G.lineD(pts.map(S), false)}" fill="${d.type === 'poly' ? 'rgba(30,123,79,0.08)' : 'none'}" stroke="${ACC}" stroke-width="2"/>`;
       if (d.type === 'poly' && d.points.length >= 2) { const f = S(d.points[0]); o += `<line x1="${c.x}" y1="${c.y}" x2="${f.x}" y2="${f.y}" stroke="${ACC}" stroke-width="1" stroke-dasharray="4 4"/>`; }
@@ -1465,13 +1570,17 @@ export function renderOverlay() {
     }
   }
   if (ed.tool === 'dist') o += distOverlay();
+  if (ed.tool === 'path' && ed.mouseIn) {
+    if (ed.hover) { o += featureSVG(ed.hover.ref, '#7b3fbf', false); o += TXT(c.x + 14, c.y + 20, `Anschluss: ${K.refLabel(ed.hover.ref)}`, { size: 11.5, weight: 600, fill: '#7b3fbf', anchor: 'start' }); }
+    else if (!ed.draft) o += `<circle cx="${c.x}" cy="${c.y}" r="${(ed.pathW / 2) * V().s}" fill="rgba(30,123,79,0.12)" stroke="${ACC}" stroke-dasharray="4 3"/>`;
+  }
   if (ed.tool === 'dim' && ed.hover && ed.mouseIn) {
     o += featureSVG(ed.hover.ref, ACC, false);
     o += TXT(c.x + 14, c.y + 20, K.refLabel(ed.hover.ref), { size: 11.5, weight: 600, fill: ACC, anchor: 'start' });
   }
   if (ed.tool === 'tree' && ed.mouseIn) o += `<circle cx="${c.x}" cy="${c.y}" r="${(ed.treeD / 2) * V().s}" fill="rgba(67,160,71,0.15)" stroke="${ACC}" stroke-dasharray="4 3"/>`;
   if (ed.tool !== 'select' && ed.tool !== 'dist' && ed.mouseIn) {
-    const sn = ed.tool === 'dim' && ed.hover ? null : ed.snap;
+    const sn = (ed.tool === 'dim' || ed.tool === 'path') && ed.hover ? null : ed.snap;
     if (sn && sn.kind !== 'grid') {
       const col = '#e65100';
       if (sn.kind === 'end') o += `<rect x="${c.x - 6}" y="${c.y - 6}" width="12" height="12" fill="none" stroke="${col}" stroke-width="2"/>`;

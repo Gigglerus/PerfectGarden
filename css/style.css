@@ -85,7 +85,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .panel h4, .sidebar h5 { margin: 0 0 9px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
 .panel h4 small { text-transform: none; cursor: help; }
 
-.tools { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .tools button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 1px 6px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: pointer; font-size: 10.5px; letter-spacing: -.01em; color: var(--muted); transition: all .12s; }
 .tools button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .tools button kbd { position: absolute; top: 3px; right: 3px; font-size: 9px; padding: 0 3px; border-width: 1px; opacity: .7; }
@@ -376,3 +376,17 @@ input.adjusted { border-color: #e0a100 !important; background: #fff8e1 !importan
 #dimSeg { display: none; }
 body[data-tool="dim"] #dimSeg { display: flex; }
 .kv > span { font-size: 12.5px; line-height: 1.35; }
+
+/* ---------- Palette-Suche, Maße-Zeile ---------- */
+.pal-search { width: 100%; margin: 0 0 8px; border: 1px solid var(--line2); border-radius: 8px; padding: 6px 9px; font-size: 12.5px; background: #fafbf8; }
+.pal-search:focus { outline: none; border-color: var(--acc); background: #fff; }
+.levels li.dims-row { margin-top: 4px; border-top: 1px dashed var(--line2); border-radius: 0 0 9px 9px; padding-top: 6px; }
+.levels li.dims-row .lv-num { font-size: 12px; }
+.levels .lk-space { width: 22px; flex: none; }
+.pathbox { display: none; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+.pathbox input { width: 52px; border: 1px solid var(--line2); border-radius: 7px; padding: 3px 6px; text-align: right; }
+body[data-tool="path"] .pathbox { display: flex; }
+/* Panels links nicht zusammenquetschen – die Seitenleiste scrollt stattdessen */
+.sidebar.left > .panel { flex-shrink: 0; }
+.sidebar.left > .palette-panel { min-height: 230px; max-height: 42vh; }
+.sidebar.left > .panel.grow { flex: 1 0 140px; }

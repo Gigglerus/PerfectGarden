@@ -10,7 +10,7 @@ import { renderShopping, shoppingCSV } from './shopping.js';
 import { idbGet, idbSet, download, readFile } from './storage.js';
 import { openPdf, renderPdfPage, imageSize } from './pdfimport.js';
 import { dialog, confirmDlg, toast, esc } from './ui.js';
-import { patternSVG, patternId } from './materials.js';
+import { patternSVG, patternId, isTreePat, PLANT_CATS } from './materials.js';
 import { demoProject } from './demo.js';
 
 const $ = s => document.querySelector(s);
@@ -28,9 +28,15 @@ function showView(v) {
 }
 
 // ---------- Palette ----------
+let palQuery = '';
 function paletteMaterials() {
   const st = store.project.settings, lv = levelById(st.activeLevel);
   const all = store.project.materials;
+  if (palQuery) {
+    // Suche über alle Materialien (Name, Kategorie, Info)
+    const q = palQuery.toLowerCase();
+    return all.filter(m => `${m.name} ${m.category} ${m.info || ''}`.toLowerCase().includes(q));
+  }
   if (st.palAll) return all;
   const own = all.filter(m => lv.cats.includes(m.category));
   return own.length ? own.sort((a, b) => lv.cats.indexOf(a.category) - lv.cats.indexOf(b.category)) : all;
@@ -39,12 +45,12 @@ function paletteMaterials() {
 function renderPalette() {
   const groups = {};
   for (const m of paletteMaterials()) (groups[m.category || 'Sonstiges'] ||= []).push(m);
-  $('#palLevel').textContent = store.project.settings.palAll ? 'alle' : levelById(store.project.settings.activeLevel).name;
+  $('#palLevel').textContent = palQuery ? 'Suche' : store.project.settings.palAll ? 'alle' : levelById(store.project.settings.activeLevel).name;
   $('#palAll').checked = !!store.project.settings.palAll;
   $('#palette').innerHTML = Object.entries(groups).map(([g, ms]) => `<div class="pal-group"><small>${esc(g)}</small><div class="pal-items">${ms.map(m => {
-    const id = patternId(m.pattern, m.color) + '-pal';
-    return `<button class="pal${m.id === store.activeMaterial ? ' active' : ''}" data-mat="${m.id}" title="${esc(m.name)}">
-      <svg viewBox="0 0 0.5 0.5"><defs>${patternSVG(id, m.pattern, m.color)}</defs><rect width="0.5" height="0.5" rx="0.08" fill="url(#${id})"/></svg>
+    const id = patternId(m.pattern, m.color, m.bloom) + '-pal';
+    return `<button class="pal${m.id === store.activeMaterial ? ' active' : ''}" data-mat="${m.id}" title="${esc(m.name)}${m.info ? ' – ' + esc(m.info) : ''}${m.crown ? ` · Krone Ø ${G.fmt(m.crown, 1)} m` : ''}${m.price ? ` · ca. ${G.fmt(m.price)} €` : ''}">
+      <svg viewBox="0 0 0.5 0.5"><defs>${patternSVG(id, m.pattern, m.color, m.bloom)}</defs><rect width="0.5" height="0.5" rx="0.08" fill="url(#${id})"/></svg>
       <span>${esc(m.name)}</span></button>`;
   }).join('')}</div></div>`).join('');
 }
@@ -60,6 +66,7 @@ function renderLevels() {
   const st = store.project.settings;
   const counts = {};
   for (const s of store.project.shapes) counts[levelOf(s)] = (counts[levelOf(s)] || 0) + 1;
+  const dv = st.dimsVisible !== false;
   $('#levelList').innerHTML = LEVELS.map((l, i) => {
     const vis = levelVisible(l.id), lock = levelLocked(l.id);
     return `<li class="${l.id === st.activeLevel ? 'active' : ''}${vis ? '' : ' hid'}" data-level="${l.id}" title="${esc(l.name)}: ${esc(l.desc)}${l.shop ? '' : ' (Bestand, nicht in der Einkaufsliste)'} – klicken = Ebene zum Zeichnen wählen">
@@ -68,7 +75,9 @@ function renderLevels() {
       <span class="cnt">${counts[l.id] || ''}</span>
       <button class="icon-btn${vis ? '' : ' on'}" data-lo="vis" title="${vis ? 'Ebene ausblenden' : 'Ebene einblenden'}">${vis ? ICON.eye : ICON.eyeOff}</button>
       <button class="icon-btn${lock ? ' on' : ''}" data-lo="lock" title="${lock ? 'Ebene entsperren' : 'Ebene sperren'}">${lock ? ICON.lock : ICON.unlock}</button></li>`;
-  }).join('');
+  }).join('') + `<li class="dims-row${dv ? '' : ' hid'}" data-dims="1" title="Alle Maße, Bemaßungen und Abstandsbindungen ein-/ausblenden">
+      <span class="lv-num" style="--c:#546e7a">↔</span><span class="nm">Maße &amp; Bindungen</span><span class="cnt"></span>
+      <button class="icon-btn${dv ? '' : ' on'}" data-lo="dims" title="${dv ? 'Alle Maße ausblenden' : 'Alle Maße einblenden'}">${dv ? ICON.eye : ICON.eyeOff}</button><span class="lk-space"></span></li>`;
 }
 
 function setActiveLevel(id) {
@@ -330,6 +339,14 @@ function init() {
     if (!b) return;
     store.activeMaterial = b.dataset.mat;
     renderPalette();
+    // Pflanze gewählt und nichts ausgewählt: passendes Werkzeug vorbereiten
+    const pm = store.mat(b.dataset.mat);
+    // (bei Auswahl im Auswahl-Werkzeug nicht umschalten – Doppelklick weist dann das Material zu)
+    if (pm && e.detail === 1 && (ed.tool !== 'select' || !store.selIds.length) && ['select', 'tree', 'poly', 'line', 'free'].includes(ed.tool)) {
+      if (isTreePat(pm.pattern)) { if (pm.crown) ed.treeD = pm.crown; setTool('tree'); toast(`${pm.name}: in den Plan klicken zum Pflanzen (Krone Ø ${G.fmt(ed.treeD, 1)} m)`); }
+      else if (PLANT_CATS.includes(pm.category) && pm.calc === 'length') setTool('line');
+      else if (PLANT_CATS.includes(pm.category) && pm.calc === 'area' && ed.tool !== 'free') setTool('poly');
+    }
     const list = store.selection().filter(x => x.type !== 'dim');
     if (list.length && e.detail === 2) {
       // Doppelklick: Material auf Auswahl übertragen
@@ -344,6 +361,7 @@ function init() {
     }
   });
   $('#levelList').addEventListener('click', e => {
+    if (e.target.closest('li[data-dims]')) { toggleSetting('dimsVisible'); return; }
     const li = e.target.closest('li[data-level]');
     if (!li) return;
     const id = li.dataset.level, st = store.project.settings;
@@ -359,6 +377,10 @@ function init() {
     }
     setActiveLevel(id);
   });
+  const pathW = $('#pathW');
+  pathW.addEventListener('change', () => { const n = G.parseNum(pathW.value); if (n > 0) { ed.pathW = n; setTool(ed.tool); } pathW.value = G.fmt(ed.pathW); });
+  store.on('pathW', () => { pathW.value = G.fmt(ed.pathW); });
+  $('#palSearch').addEventListener('input', e => { palQuery = e.target.value.trim(); renderPalette(); });
   $('#palAll').addEventListener('change', e => { store.project.settings.palAll = e.target.checked; store.emit('settings'); renderPalette(); });
   $('#guide .guide-close').onclick = () => showGuide(null);
   $('#objList').addEventListener('click', e => {

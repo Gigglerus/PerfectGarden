@@ -1,5 +1,6 @@
 // Ebenen in Planungsreihenfolge. z = Zeichenreihenfolge (Gebäude liegen über dem Untergrund, Baumkronen ganz oben)
 import { store } from './state.js';
+import { PLANT_CATS, isTreePat } from './materials.js';
 
 export const LEVELS = [
   { id: 'grundstueck', z: 0, name: 'Grundstück', desc: 'Grundstücksgrenze', color: '#8d3b2f', shop: false, mat: 'grundstueck',
@@ -11,7 +12,7 @@ export const LEVELS = [
   { id: 'belaege', z: 2, name: 'Neue Untergründe', desc: 'Terrassensteine, Wege, Rinnen …', color: '#6d7f8c', shop: true, mat: 'pflaster',
     cats: ['Beläge', 'Schüttgut', 'Beton', 'Rasen', 'Erde & Substrat', 'Einfassung', 'Entwässerung', 'Zubehör', 'Wasser'] },
   { id: 'pflanzen', z: 5, name: 'Pflanzen & Bäume', desc: 'Bäume, Hecken, Beete', color: '#2e7d32', shop: true, mat: 'baum',
-    cats: ['Pflanzen', 'Erde & Substrat', 'Rasen'] },
+    cats: [...PLANT_CATS, 'Erde & Substrat', 'Rasen'] },
   { id: 'bauten', z: 4, name: 'Bauten & Ausstattung', desc: 'Hütten, Pools, Bänke …', color: '#a0522d', shop: true, mat: 'gartenhaus',
     cats: ['Bauten', 'Wasser', 'Erde & Substrat'] },
 ];
@@ -27,7 +28,7 @@ export const levelVisible = id => !(st().levelHidden || {})[id];
 export const levelLocked = id => !!(st().levelLocked || {})[id];
 
 /** Form sichtbar (eigene Sichtbarkeit und Ebene) */
-export const isShown = s => !s.hidden && levelVisible(levelOf(s));
+export const isShown = s => !s.hidden && levelVisible(levelOf(s)) && !(s.type === 'dim' && st().dimsVisible === false);
 /** Form bearbeitbar */
 export const isEditable = s => isShown(s) && !s.locked && !levelLocked(levelOf(s));
 
@@ -43,7 +44,7 @@ export function guessLevel(s, mats) {
   if (m.id === 'grundstueck' || m.pattern === 'plot') return 'grundstueck';
   if (m.category === 'Gebäude' || m.id === 'haus') return 'gebaeude';
   if (m.category === 'Bauten') return 'bauten';
-  if (m.category === 'Pflanzen' || ['tree', 'plants', 'hedge'].includes(m.pattern)) return 'pflanzen';
+  if (PLANT_CATS.includes(m.category) || isTreePat(m.pattern) || ['plants', 'hedge'].includes(m.pattern)) return 'pflanzen';
   return 'belaege';
 }
 

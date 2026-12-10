@@ -6,7 +6,7 @@ export const uid = () => Math.random().toString(36).slice(2, 10);
 export const DEFAULT_SETTINGS = {
   grid: 0.5, gridAuto: true, showGrid: true, snapGrid: true, snapObj: true, ortho: false, showDims: false,
   mode: 'plan', excavLoosen: 1.25, excavDensity: 1.8,
-  dimDrive: true, activeLevel: 'belaege', levelHidden: {}, levelLocked: {}, palAll: false, pendingBase: null,
+  dimDrive: true, dimsVisible: true, activeLevel: 'belaege', levelHidden: {}, levelLocked: {}, palAll: false, pendingBase: null,
 };
 
 export function newProject() {

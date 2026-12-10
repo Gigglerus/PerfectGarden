@@ -21,8 +21,8 @@ export function initMaterials(el) {
 const opt = (obj, cur) => Object.entries(obj).map(([k, v]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${esc(v)}</option>`).join('');
 
 function swatchSVG(m) {
-  const id = patternId(m.pattern, m.color) + '-sw';
-  return `<svg width="34" height="22" viewBox="0 0 0.68 0.44"><defs>${patternSVG(id, m.pattern, m.color)}</defs><rect width="0.68" height="0.44" rx="0.06" fill="url(#${id})"/></svg>`;
+  const id = patternId(m.pattern, m.color, m.bloom) + '-sw';
+  return `<svg width="34" height="22" viewBox="0 0 0.68 0.44"><defs>${patternSVG(id, m.pattern, m.color, m.bloom)}</defs><rect width="0.68" height="0.44" rx="0.06" fill="url(#${id})"/></svg>`;
 }
 
 export function renderMaterials() {

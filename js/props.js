@@ -27,7 +27,7 @@ export function initProps(panel, acts) {
   el.addEventListener('input', e => e.target.classList.remove('adjusted'));
 }
 
-const TYPE = s => s.type === 'circle' ? 'Kreis' : s.type === 'dim' ? 'Bemaßung' : s.type === 'poly'
+const TYPE = s => s.path ? 'Weg (Spline-Mittellinie)' : s.type === 'circle' ? 'Kreis' : s.type === 'dim' ? 'Bemaßung' : s.type === 'poly'
   ? (s.rect ? 'Rechteck' : s.smooth ? (s.closed ? 'Freiform-Fläche' : 'Freihand-Linie') : s.closed ? 'Fläche' : 'Linie') : 'Objekt';
 
 const LOCK = '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
@@ -223,10 +223,10 @@ function constraintsHTML(s, idSet = new Set([s.id])) {
       const dep = idSet.has(c.a.id);
       const bad = K.conflicts.has(c.id);
       h += `<div class="con${bad ? ' bad' : ''}"><div class="con-txt">${dep
-        ? `<b>${esc(K.refLabel(c.a, idSet.size > 1))}</b> → ${esc(K.refLabel(c.b))}${c.align === 'on' ? ' <span class="tag">aufeinander</span>' : c.align === 'par' ? ' <span class="tag">parallel</span>' : ''}${c.mode === 'point' ? ' <span class="tag">nur Punkt/Kante</span>' : ''}${c.kind === 'dim' ? ` <span class="tag${c.ref ? ' ref' : ''}">${c.ref ? 'anzeigendes Maß' : 'Maß'}</span>` : ''}`
+        ? `<b>${esc(K.refLabel(c.a, idSet.size > 1))}</b> → ${esc(K.refLabel(c.b))}${c.align === 'on' ? ' <span class="tag">aufeinander</span>' : c.align === 'par' ? ' <span class="tag">parallel</span>' : ''}${c.mode === 'point' && c.kind !== 'attach' ? ' <span class="tag">nur Punkt/Kante</span>' : ''}${c.kind === 'attach' ? ' <span class="tag">Anschluss</span>' : ''}${c.kind === 'dim' ? ` <span class="tag${c.ref ? ' ref' : ''}">${c.ref ? 'anzeigendes Maß' : 'Maß'}</span>` : ''}`
         : `<span class="muted">Bezug für</span> ${esc(K.refLabel(c.a))} <span class="muted">(${esc(K.refLabel(c.b, false))})</span>`}
         ${bad ? '<small class="warn">Kann nicht eingehalten werden – das abhängige Objekt ist fixiert.</small>' : ''}</div>
-        ${c.align === 'on' ? '<span class="muted tiny">0 m</span>' : c.ref ? `<span class="muted tiny">(${G.fmt(K.measure(c)?.cur ?? 0)} m)</span>` : `<div class="unit-in">${numInp(`con.${c.id}`, c.dist)}<span>m</span></div>`}
+        ${c.kind === 'attach' ? '<span class="muted tiny">angeschlossen</span>' : c.align === 'on' ? '<span class="muted tiny">0 m</span>' : c.ref ? `<span class="muted tiny">(${G.fmt(K.measure(c)?.cur ?? 0)} m)</span>` : `<div class="unit-in">${numInp(`con.${c.id}`, c.dist)}<span>m</span></div>`}
         <button class="icon-btn danger" data-act="cdel" data-id="${c.id}" title="Bindung lösen">✕</button></div>`;
     }
     h += `</div>`;

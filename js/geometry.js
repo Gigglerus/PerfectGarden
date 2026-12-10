@@ -309,3 +309,39 @@ export function isRectLike(pts) {
   }
   return true;
 }
+
+/**
+ * Umriss eines Weges aus seiner Mittellinie (Breite w). startLine/endLine = {a,b}:
+ * das Wegende wird entlang dieser Linie abgeschnitten (Anschluss an eine Kante), sonst rechtwinklig.
+ */
+export function pathOutline(pts, w, startLine = null, endLine = null) {
+  const n = pts.length, h = w / 2;
+  if (n < 2) return [];
+  const unit = (a, b) => { const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1; return { x: dx / l, y: dy / l }; };
+  const L = [], R = [];
+  for (let i = 0; i < n; i++) {
+    let m, k = 1;
+    if (i === 0 || i === n - 1) {
+      const d = i === 0 ? unit(pts[0], pts[1]) : unit(pts[n - 2], pts[n - 1]);
+      m = { x: -d.y, y: d.x };
+    } else {
+      const d1 = unit(pts[i - 1], pts[i]), d2 = unit(pts[i], pts[i + 1]);
+      const n1 = { x: -d1.y, y: d1.x }, n2 = { x: -d2.y, y: d2.x };
+      const mx = n1.x + n2.x, my = n1.y + n2.y, ml = Math.hypot(mx, my);
+      m = ml < 1e-9 ? n1 : { x: mx / ml, y: my / ml };
+      k = 1 / Math.max(0.25, m.x * n1.x + m.y * n1.y); // Gehrung, begrenzt
+    }
+    L.push({ x: pts[i].x + m.x * h * k, y: pts[i].y + m.y * h * k });
+    R.push({ x: pts[i].x - m.x * h * k, y: pts[i].y - m.y * h * k });
+  }
+  // Enden an Kanten anschneiden: Randlinie bis zur Kantengeraden verlängern/kürzen
+  const cut = (p, d, line) => {
+    const e = unit(line.a, line.b), den = d.x * e.y - d.y * e.x;
+    if (Math.abs(den) < 0.05) return p;
+    const t = ((line.a.x - p.x) * e.y - (line.a.y - p.y) * e.x) / den;
+    return Math.abs(t) > 3 * w ? p : { x: p.x + d.x * t, y: p.y + d.y * t };
+  };
+  if (startLine) { const d = unit(pts[0], pts[1]); L[0] = cut(L[0], d, startLine); R[0] = cut(R[0], d, startLine); }
+  if (endLine) { const d = unit(pts[n - 2], pts[n - 1]); L[n - 1] = cut(L[n - 1], d, endLine); R[n - 1] = cut(R[n - 1], d, endLine); }
+  return [...L, ...R.reverse()];
+}
