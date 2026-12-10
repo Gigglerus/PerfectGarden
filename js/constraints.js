@@ -266,7 +266,10 @@ export function dropEdge(s, e) {
 
 // ---------- Bindungen ----------
 // c.align: 'on' (Kanten aufeinander), 'par' (Kanten parallel im Abstand) – sonst einfacher Abstand
-// c.mode:  'point' = nur den Punkt bzw. die Kante bewegen (Form wird angepasst) – sonst das ganze Objekt bzw. die Gruppe
+// c.mode:  'point' = nur den Punkt bzw. die Kante bewegen (Form wird angepasst), 'edgelen' = Kantenlänge (wie im CAD:
+//          folgende Punkte wandern mit) – sonst das ganze Objekt bzw. die Gruppe
+// c.kind:  'dim' = Bemaßung (eigene Darstellung) – sonst Abstandsbindung
+// c.ref:   true = anzeigendes Maß (misst nur, verändert nichts)
 export const conflicts = new Set();
 
 /** Alle Formen, die sich gemeinsam bewegen (Gruppe oder Einzelform) */
@@ -311,10 +314,13 @@ export function residuals(c) {
   return m ? [m.cur - c.dist] : null;
 }
 
-export function addConstraint(a, b, dist, { align = null, mode = null } = {}) {
+export function addConstraint(a, b, dist, { align = null, mode = null, kind = null, ref = false, edge = null } = {}) {
   const c = { id: uid(), a, b, dist: align === 'on' ? 0 : dist, side: 0 };
   if (align) c.align = align;
   if (mode) c.mode = mode;
+  if (kind) c.kind = kind;
+  if (ref) c.ref = true;
+  if (edge != null) c.edge = edge;
   if (align) {
     const g = alignGeom(c);
     if (!g) return null;
@@ -415,6 +421,20 @@ function solveBody(cs) {
   return Math.hypot(x[0], x[1]) > 1e-7 || Math.abs(x[2] || 0) > 1e-9;
 }
 
+/** Kantenlänge festhalten: wie eine Eingabe unter „Segmente“ (folgende Punkte wandern mit) */
+function solveEdgeLen(c) {
+  const s = store.byId(c.a.id);
+  if (!s || s.type !== 'poly' || !(c.edge < edgeCount(s))) return false;
+  const [a, b] = edgePts(s, c.edge);
+  if (Math.abs(G.dist(a, b) - c.dist) < 1e-7) { conflicts.delete(c.id); return false; }
+  if (s.locked || !(c.dist > 0)) { conflicts.add(c.id); return false; }
+  const prev = s.points.map(p => ({ ...p })), rect = s.rect;
+  G.setEdgeLength(s, c.edge, c.dist);
+  if (lockViolation(s)) { s.points = prev; s.rect = rect; conflicts.add(c.id); return false; }
+  conflicts.delete(c.id);
+  return true;
+}
+
 /** Nur den Punkt bzw. die Kante bewegen (Form wird angepasst) */
 function solvePoint(c) {
   const s = store.byId(c.a.id);
@@ -449,6 +469,8 @@ export function solveConstraints() {
     let moved = false;
     const bodies = new Map();
     for (const c of p.constraints) {
+      if (c.ref) { conflicts.delete(c.id); continue; } // anzeigendes Maß
+      if (c.mode === 'edgelen') { if (solveEdgeLen(c)) moved = true; continue; }
       if (c.mode === 'point') { if (solvePoint(c)) moved = true; continue; }
       const k = bodyKey(store.byId(c.a.id));
       (bodies.get(k) || bodies.set(k, []).get(k)).push(c);
@@ -501,4 +523,53 @@ export function slideToOverlap(c) {
   if (!shapes.length || !shapes.every(canTranslate)) return;
   const k = L / 2 - (t1 + t2) / 2;
   shapes.forEach(s => G.translateShape(s, dir.x * k, dir.y * k));
+}
+
+// ---------- Bemaßung verändernd machen / Richtung tauschen ----------
+const partialRef = r => r.kind === 'vertex' || r.kind === 'edge';
+
+function resetSide(c) {
+  c.side = 0;
+  if (c.align) { const g = alignGeom(c); c.side = g ? Math.sign(g.s1 + g.s2) || 1 : 1; }
+  else { const m = measure(c); c.side = m ? m.side : 1; }
+}
+
+/** Bezug a (wird bewegt) und b tauschen. Liefert Fehlertext oder '' */
+/** f ausführen, während Bindung c nicht mitzählt (für Kreisbezug-Prüfungen) */
+function without(c, f) {
+  const all = store.project.constraints;
+  store.project.constraints = all.filter(x => x !== c);
+  try { return f(); } finally { store.project.constraints = all; }
+}
+
+export function swapCon(c) { return without(c, () => swapCon_(c)); }
+function swapCon_(c) {
+  if (c.mode === 'edgelen') return 'Kantenlänge: es wird immer die Kante selbst verändert';
+  if (c.mode === 'point' && !partialRef(c.b)) return 'Der andere Bezug ist kein Punkt und keine Kante';
+  if (c.align && c.b.kind !== 'edge') return 'Der andere Bezug ist keine Kante';
+  if (c.b.kind === 'mat') return 'Eine Material-Fläche kann nicht bewegt werden';
+  if (!c.mode && (!canTranslate(store.byId(c.b.id)) || dependsOn(c.a.id, c.b.id))) return 'Das andere Objekt ist fixiert oder hängt bereits von diesem ab';
+  [c.a, c.b] = [c.b, c.a];
+  resetSide(c);
+  return '';
+}
+
+/** Art „verändernd“ einrichten: bestimmt, was bewegt wird. Liefert Fehlertext oder '' */
+export function makeDriving(c) { return without(c, () => makeDriving_(c)); }
+function makeDriving_(c) {
+  if (!c.mode && sameBody(c.a.id, c.b.id)) {
+    const s = store.byId(c.a.id);
+    if (c.a.id === c.b.id && c.a.kind === 'vertex' && c.b.kind === 'vertex') {
+      const n = s.points.length, i = c.a.idx, j = c.b.idx;
+      const e = j === (i + 1) % n && (s.closed || j > i) ? i : i === (j + 1) % n && (s.closed || i > j) ? j : null;
+      if (e != null) { c.mode = 'edgelen'; c.edge = e; } else c.mode = 'point';
+    } else if (partialRef(c.a)) c.mode = 'point';
+    else if (partialRef(c.b)) { [c.a, c.b] = [c.b, c.a]; c.mode = 'point'; }
+    else return 'innerhalb eines Objekts nicht veränderbar';
+  } else if (!c.mode && (!canTranslate(store.byId(c.a.id)) || dependsOn(c.b.id, c.a.id))) {
+    if (c.b.kind !== 'mat' && canTranslate(store.byId(c.b.id)) && !dependsOn(c.a.id, c.b.id)) [c.a, c.b] = [c.b, c.a];
+    else return 'kein beteiligtes Objekt ist verschiebbar';
+  }
+  resetSide(c);
+  return '';
 }

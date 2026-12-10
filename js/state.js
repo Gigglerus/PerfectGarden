@@ -6,7 +6,7 @@ export const uid = () => Math.random().toString(36).slice(2, 10);
 export const DEFAULT_SETTINGS = {
   grid: 0.5, gridAuto: true, showGrid: true, snapGrid: true, snapObj: true, ortho: false, showDims: false,
   mode: 'plan', excavLoosen: 1.25, excavDensity: 1.8,
-  activeLevel: 'belaege', levelHidden: {}, levelLocked: {}, palAll: false, pendingBase: null,
+  dimDrive: true, activeLevel: 'belaege', levelHidden: {}, levelLocked: {}, palAll: false, pendingBase: null,
 };
 
 export function newProject() {
@@ -54,6 +54,7 @@ export const store = {
   project: newProject(),
   selectedId: null,   // Hauptauswahl
   selIds: [],         // alle ausgewählten Formen (Gruppe oder Mehrfachauswahl)
+  selCon: null,       // ausgewählte Bemaßung / Bindung
   activeMaterial: 'rasen',
   undoStack: [],
   redoStack: [],
@@ -74,6 +75,7 @@ export const store = {
     if (o.background) o.background.src = this.lastBgSrc;
     this.project = o;
     this.selIds = this.selIds.filter(id => this.byId(id));
+    if (this.selCon && !(o.constraints || []).some(c => c.id === this.selCon)) this.selCon = null;
     if (!this.byId(this.selectedId)) this.selectedId = this.selIds[0] || null;
     this.hooks.solve?.();
     this.emit('materials');
@@ -112,12 +114,15 @@ export const store = {
   },
   /** Auswahl setzen ohne Ereignis; eine gruppierte Form wählt ihre ganze Gruppe */
   setSel(id, only = false) {
+    this.selCon = null;
     this.selectedId = id || null;
     this.selIds = !id ? [] : only ? [id] : this.groupIds(id);
   },
+  selectCon(id) { this.setSel(null); this.selCon = id; this.emit('selection'); },
+  con() { return (this.project.constraints || []).find(c => c.id === this.selCon) || null; },
   select(id) {
     const ids = id ? this.groupIds(id) : [];
-    if (this.selectedId === id && ids.length === this.selIds.length && ids.every(x => this.selIds.includes(x))) return;
+    if (!this.selCon && this.selectedId === id && ids.length === this.selIds.length && ids.every(x => this.selIds.includes(x))) return;
     this.setSel(id);
     this.emit('selection');
   },
@@ -125,6 +130,7 @@ export const store = {
   selectOnly(id) { this.setSel(id, true); this.emit('selection'); },
   /** Strg+Klick: Form (bzw. ihre Gruppe) zur Auswahl hinzufügen oder entfernen */
   toggleSelect(id) {
+    this.selCon = null;
     const ids = this.groupIds(id);
     if (ids.every(x => this.selIds.includes(x))) this.selIds = this.selIds.filter(x => !ids.includes(x));
     else this.selIds = [...this.selIds, ...ids.filter(x => !this.selIds.includes(x))];

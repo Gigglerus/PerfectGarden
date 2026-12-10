@@ -366,3 +366,13 @@ dialog::backdrop { background: rgba(20, 35, 20, .35); backdrop-filter: blur(2px)
 .members li .edit { color: var(--muted); font-size: 12px; }
 .gbadge { margin-left: 6px; padding: 0 5px; border-radius: 5px; background: #f1eafa; color: #7b3fbf; font-size: 10.5px; font-weight: 600; }
 .tag { display: inline-block; padding: 0 5px; border-radius: 5px; background: #ebe2f7; color: #5b2d97; font-size: 10.5px; font-weight: 600; }
+
+/* ---------- Bemaßung & Rückprüfung ---------- */
+input.adjusted { border-color: #e0a100 !important; background: #fff8e1 !important; }
+.logo-sw.con-ico { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: #e5f3ea; color: var(--acc-ink); font-size: 20px; font-weight: 700; }
+.logo-sw.con-ico.ref { background: #eceff1; color: #607d8b; }
+.tag.ref { background: #eceff1; color: #546e7a; }
+.seg.mini button { padding: 4px 8px; font-size: 11.5px; }
+#dimSeg { display: none; }
+body[data-tool="dim"] #dimSeg { display: flex; }
+.kv > span { font-size: 12.5px; line-height: 1.35; }

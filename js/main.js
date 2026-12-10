@@ -278,7 +278,7 @@ function help() {
         <tr><td><kbd>V</kbd></td><td>Auswahl / Bearbeiten</td></tr><tr><td><kbd>L</kbd></td><td>Linie (Kante, Zaun, Weg)</td></tr>
         <tr><td><kbd>P</kbd></td><td>Fläche (Polygon)</td></tr><tr><td><kbd>R</kbd></td><td>Rechteck</td></tr>
         <tr><td><kbd>C</kbd></td><td>Kreis</td></tr><tr><td><kbd>F</kbd></td><td>Freihand / Freiform</td></tr>
-        <tr><td><kbd>B</kbd></td><td>Baum / Strauch setzen</td></tr><tr><td><kbd>D</kbd></td><td>Bemaßung</td></tr>
+        <tr><td><kbd>B</kbd></td><td>Baum / Strauch setzen</td></tr><tr><td><kbd>D</kbd></td><td>Bemaßung an Objekten – verändernd (Standard) oder anzeigend, unten rechts umschaltbar</td></tr>
         <tr><td><kbd>A</kbd></td><td>Abstand festlegen: Punkt/Mitte/Kante des zu verschiebenden Objekts, dann Bezug anklicken</td></tr></table>
       <h4>Ansicht</h4><table>
         <tr><td>Mausrad</td><td>Zoomen</td></tr><tr><td>Mittlere Maus / Leertaste + Ziehen</td><td>Verschieben</td></tr>
@@ -309,6 +309,7 @@ function syncToggles() {
   const st = store.project.settings;
   $$('[data-toggle]').forEach(b => b.classList.toggle('on', !!st[b.dataset.toggle]));
   $$('#modeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === st.mode));
+  $$('#dimSeg button').forEach(b => b.classList.toggle('active', (b.dataset.dim === 'drive') === (st.dimDrive !== false)));
 }
 
 function init() {
@@ -317,7 +318,7 @@ function init() {
   store.on('locked', msg => toast(`Nicht möglich – ${msg}`, 'warn'));
   initEditor({
     svgEl: $('#canvas'), cmdEl: $('#cmd'), hint: $('#hint'), coords: $('#coords'),
-    toolChanged: t => $$('#tools button').forEach(b => b.classList.toggle('active', b.dataset.tool === t)),
+    toolChanged: t => { document.body.dataset.tool = t; $$('#tools button').forEach(b => b.classList.toggle('active', b.dataset.tool === t)); },
   });
   initProps($('#props'), { importPlan, autoGrid: () => autoGrid(true) });
   initMaterials($('#view-materials'));
@@ -372,6 +373,11 @@ function init() {
     if (e.ctrlKey || e.metaKey) store.toggleSelect(s.id); else store.select(s.id);
   });
   $$('[data-toggle]').forEach(b => b.addEventListener('click', () => toggleSetting(b.dataset.toggle)));
+  $$('#dimSeg button').forEach(b => b.addEventListener('click', () => {
+    store.project.settings.dimDrive = b.dataset.dim === 'drive';
+    store.emit('settings');
+    if (ed.tool === 'dim') setTool('dim');
+  }));
   $$('#modeSeg button').forEach(b => b.addEventListener('click', () => { store.project.settings.mode = b.dataset.mode; store.emit('settings'); render(); }));
   $('#zoomIn').onclick = () => zoomBy(1.25);
   $('#zoomOut').onclick = () => zoomBy(0.8);

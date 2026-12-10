@@ -297,3 +297,15 @@ export function parseNum(str) {
   if (!/^[-+]?(\d+\.?\d*|\.\d+)$/.test(t)) return NaN;
   return parseFloat(t) * f;
 }
+
+/** Vier Punkte mit rechten Winkeln? (z. B. Rechteck nach Bearbeitung noch rechteckig) */
+export function isRectLike(pts) {
+  if (!pts || pts.length !== 4) return false;
+  for (let i = 0; i < 4; i++) {
+    const a = pts[i], b = pts[(i + 1) % 4], c = pts[(i + 2) % 4];
+    const ux = b.x - a.x, uy = b.y - a.y, vx = c.x - b.x, vy = c.y - b.y;
+    const l = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+    if (!l || Math.abs(ux * vx + uy * vy) / l > 0.002) return false;
+  }
+  return true;
+}

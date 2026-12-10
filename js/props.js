@@ -22,6 +22,9 @@ export function initProps(panel, acts) {
   store.on('materials', render);
   store.on('loaded', render);
   store.on('change', () => (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' ? updateLive() : render()));
+  store.on('live', () => updateLive());
+  store.on('locked', () => { lockedAt = Date.now(); }); // während des Ziehens in der Zeichnung
+  el.addEventListener('input', e => e.target.classList.remove('adjusted'));
 }
 
 const TYPE = s => s.type === 'circle' ? 'Kreis' : s.type === 'dim' ? 'Bemaßung' : s.type === 'poly'
@@ -42,9 +45,9 @@ const matOptions = cur => {
 
 export function render() {
   if (!el) return;
-  const s = store.selected();
-  el.innerHTML = s ? shapePanel(s) : store.selIds.length > 1 ? multiPanel(store.selection()) : projectPanel();
-  updateLive();
+  const s = store.selected(), c = store.con();
+  el.innerHTML = c ? conPanel(c) : s ? shapePanel(s) : store.selIds.length > 1 ? multiPanel(store.selection()) : projectPanel();
+  updateLive(true);
 }
 
 function quantitiesHTML(s) {
@@ -62,8 +65,47 @@ function quantitiesHTML(s) {
   }).join('');
 }
 
-function updateLive() {
+/** Anzeigewert eines Eingabefelds aus der aktuellen Geometrie (für den Abgleich Zeichnung ⇄ Panel) */
+function fieldValue(s, k) {
+  const [a, b, c] = k.split('.');
+  if (a === 'con') { const x = (store.project.constraints || []).find(q => q.id === k.slice(4)); return x && !x.ref ? [x.dist, 2] : null; }
+  if (!s) return null;
+  const P = s.points, n = P?.length;
+  switch (a) {
+    case 'dimlen': return [G.dist(s.a, s.b), 2];
+    case 'dimang': return [G.angleDeg(s.a, s.b), 1];
+    case 'rw': return s.rect && n === 4 ? [G.rectSize(s).w, 2] : null;
+    case 'rh': return s.rect && n === 4 ? [G.rectSize(s).h, 2] : null;
+    case 'r': return [s.r, 2];
+    case 'd': return [s.r * 2, 2];
+    case 'width': return [(s.width || 0) * 100, 1];
+    case 'edge': return +b < K.edgeCount(s) ? [G.dist(P[+b], P[(+b + 1) % n]), 2] : null;
+    case 'eang': return +b < K.edgeCount(s) ? [G.angleDeg(P[+b], P[(+b + 1) % n]), 1] : null;
+    case 'vx': return P?.[+b] ? [P[+b].x, 2] : null;
+    case 'vy': return P?.[+b] ? [-P[+b].y, 2] : null;
+    case 'layer': return c === 't' && s.layers[+b] ? [s.layers[+b].thickness, 1] : null;
+  }
+  return null;
+}
+
+/** Alle Zahlenfelder mit der Geometrie abgleichen; das gerade bearbeitete Feld nur mit force */
+function syncFields(s, force) {
+  // Anzahl der Punkte/Kanten geändert → Panel neu aufbauen
+  if (s?.type === 'poly' && el.querySelectorAll('[data-k^="vx."]').length && el.querySelectorAll('[data-k^="vx."]').length !== s.points.length) { render(); return; }
+  for (const inpEl of el.querySelectorAll('input[data-k].num')) {
+    if (!force && inpEl === document.activeElement) continue;
+    const fv = fieldValue(s, inpEl.dataset.k);
+    if (!fv) continue;
+    const txt = G.fmt(fv[0], fv[1]);
+    if (inpEl.value !== txt) inpEl.value = txt;
+  }
+  const cm = el.querySelector('[data-live="conMeas"]');
+  if (cm) { const c = store.con(); const m = c && (c.align ? null : K.measure(c)); if (m) cm.textContent = `${G.fmt(m.cur)} m`; }
+}
+
+function updateLive(force = false) {
   const s = store.selected();
+  syncFields(s, force);
   if (!s) {
     const tot = el.querySelector('[data-live="stats"]');
     if (tot) tot.innerHTML = statsHTML();
@@ -174,17 +216,17 @@ function shapePanel(s) {
 
 function constraintsHTML(s, idSet = new Set([s.id])) {
   const cs = (store.project.constraints || []).filter(c => idSet.has(c.a.id) || idSet.has(c.b.id));
-  let h = `<section><h5>Abstände &amp; Bindungen</h5>`;
+  let h = `<section><h5>Maße, Abstände &amp; Bindungen</h5>`;
   if (cs.length) {
     h += `<div class="cons">`;
     for (const c of cs) {
       const dep = idSet.has(c.a.id);
       const bad = K.conflicts.has(c.id);
       h += `<div class="con${bad ? ' bad' : ''}"><div class="con-txt">${dep
-        ? `<b>${esc(K.refLabel(c.a, idSet.size > 1))}</b> → ${esc(K.refLabel(c.b))}${c.align === 'on' ? ' <span class="tag">aufeinander</span>' : c.align === 'par' ? ' <span class="tag">parallel</span>' : ''}${c.mode === 'point' ? ' <span class="tag">nur Punkt/Kante</span>' : ''}`
+        ? `<b>${esc(K.refLabel(c.a, idSet.size > 1))}</b> → ${esc(K.refLabel(c.b))}${c.align === 'on' ? ' <span class="tag">aufeinander</span>' : c.align === 'par' ? ' <span class="tag">parallel</span>' : ''}${c.mode === 'point' ? ' <span class="tag">nur Punkt/Kante</span>' : ''}${c.kind === 'dim' ? ` <span class="tag${c.ref ? ' ref' : ''}">${c.ref ? 'anzeigendes Maß' : 'Maß'}</span>` : ''}`
         : `<span class="muted">Bezug für</span> ${esc(K.refLabel(c.a))} <span class="muted">(${esc(K.refLabel(c.b, false))})</span>`}
         ${bad ? '<small class="warn">Kann nicht eingehalten werden – das abhängige Objekt ist fixiert.</small>' : ''}</div>
-        ${c.align === 'on' ? '<span class="muted tiny">0 m</span>' : `<div class="unit-in">${numInp(`con.${c.id}`, c.dist)}<span>m</span></div>`}
+        ${c.align === 'on' ? '<span class="muted tiny">0 m</span>' : c.ref ? `<span class="muted tiny">(${G.fmt(K.measure(c)?.cur ?? 0)} m)</span>` : `<div class="unit-in">${numInp(`con.${c.id}`, c.dist)}<span>m</span></div>`}
         <button class="icon-btn danger" data-act="cdel" data-id="${c.id}" title="Bindung lösen">✕</button></div>`;
     }
     h += `</div>`;
@@ -293,7 +335,25 @@ function onChange(e, live = false) {
       store.changed();
       return;
     }
-    if (k === 'gname' || k === 'glevel' || k === 'gmat' || k.startsWith('con.')) {
+    if (k.startsWith('con.') || k === 'cref') {
+      const c = (p.constraints || []).find(x => x.id === (k === 'cref' ? store.selCon : k.slice(4)));
+      if (!c) return;
+      store.checkpoint();
+      if (k === 'cref') {
+        if (val === 'ref') c.ref = true;
+        else {
+          const err = K.makeDriving(c);
+          if (err) { store.undoStack.pop(); toast(`Nicht möglich: ${err}`, 'warn'); render(); return; }
+          c.ref = false;
+          const m = c.align ? null : K.measure(c); if (m) c.dist = Math.max(0, m.cur);
+        }
+      }
+      else c.dist = num();
+      store.changed();
+      if (k === 'cref') render(); else checkBack(t, k, c.dist);
+      return;
+    }
+    if (k === 'gname' || k === 'glevel' || k === 'gmat') {
       const list = store.selection();
       if (!list.length) return;
       if (k === 'grot') return;
@@ -303,7 +363,7 @@ function onChange(e, live = false) {
       else if (k === 'gmat' && val) {
         const m = store.mat(val);
         list.filter(x => x.type !== 'dim').forEach(x => { if (x.layers.length) x.layers[0] = { materialId: m.id, thickness: m.thickness || x.layers[0].thickness }; else x.layers.push({ materialId: m.id, thickness: m.thickness }); });
-      } else if (k.startsWith('con.')) { const c = (p.constraints || []).find(x => x.id === k.slice(4)); if (c) c.dist = num(); }
+      }
       store.changed();
       render();
       return;
@@ -327,10 +387,11 @@ function onChange(e, live = false) {
       case 'd': s.r = Math.max(0.001, num() / 2); break;
       case 'dimlen': { const L = num(), cur = G.dist(s.a, s.b) || 1; s.b = G.rp({ x: s.a.x + ((s.b.x - s.a.x) / cur) * L, y: s.a.y + ((s.b.y - s.a.y) / cur) * L }); break; }
       case 'dimang': { const r = (num() * Math.PI) / 180, L = G.dist(s.a, s.b); s.b = G.rp({ x: s.a.x + Math.cos(r) * L, y: s.a.y - Math.sin(r) * L }); break; }
-      case 'edge': G.setEdgeLength(s, +b, Math.max(0.001, num())); s.rect = false; break;
-      case 'eang': G.setEdgeAngle(s, +b, num()); s.rect = false; break;
-      case 'vx': s.points[+b] = G.rp({ x: num(), y: s.points[+b].y }); s.rect = false; break;
-      case 'vy': s.points[+b] = G.rp({ x: s.points[+b].x, y: -num() }); s.rect = false; break;
+      // Rechteck-Kennzeichen nur entfernen, wenn die Form wirklich nicht mehr rechteckig ist
+      case 'edge': G.setEdgeLength(s, +b, Math.max(0.001, num())); s.rect = s.rect && G.isRectLike(s.points); break;
+      case 'eang': G.setEdgeAngle(s, +b, num()); s.rect = s.rect && G.isRectLike(s.points); break;
+      case 'vx': s.points[+b] = G.rp({ x: num(), y: s.points[+b].y }); s.rect = s.rect && G.isRectLike(s.points); break;
+      case 'vy': s.points[+b] = G.rp({ x: s.points[+b].x, y: -num() }); s.rect = s.rect && G.isRectLike(s.points); break;
       case 'layer': {
         const l = s.layers[+b];
         if (c === 'mat') {
@@ -345,7 +406,45 @@ function onChange(e, live = false) {
     }
     store.changed();
     if (t.tagName === 'SELECT' || t.type === 'checkbox' || t.type === 'color') render();
+    else if (t.classList.contains('num')) checkBack(t, k, G.parseNum(val));
   } catch (err) { if (err.message !== 'nan') throw err; }
+}
+
+// ---------- Rückprüfung: Eingabe ⇄ tatsächliche Geometrie ----------
+let lockedAt = 0;
+function checkBack(t, k, typed) {
+  updateLive(true); // alle Felder (auch das eben bearbeitete) aus der Geometrie neu lesen
+  const fld = el.querySelector(`input[data-k="${k}"]`) || t;
+  const fv = fieldValue(store.selected(), k);
+  if (!fv || !isFinite(typed)) return;
+  let diff = Math.abs(fv[0] - typed);
+  if (/^(eang|dimang)/.test(k)) diff = Math.min(diff % 360, 360 - (diff % 360));
+  if (diff > 0.005) {
+    fld.classList.add('adjusted');
+    fld.title = `Eingegeben: ${G.fmt(typed, fv[1])} – angepasst auf ${G.fmt(fv[0], fv[1])}`;
+    if (Date.now() - lockedAt > 500) toast(`Wert angepasst auf ${G.fmt(fv[0], fv[1])} – eine Bemaßung, Bindung oder Sperre legt die Geometrie fest`, 'warn');
+  }
+}
+
+function conPanel(c) {
+  const isDim = c.kind === 'dim';
+  const sA = store.byId(c.a.id);
+  const m = c.align ? null : K.measure(c);
+  const bad = K.conflicts.has(c.id);
+  const mode = c.mode === 'edgelen' ? 'Kantenlänge (folgende Punkte wandern mit)' : c.mode === 'point' ? 'nur Punkt/Kante – Form wird angepasst' : sA?.group ? 'die ganze Gruppe' : 'das ganze Objekt';
+  let h = `<div class="props-head"><span class="logo-sw con-ico${c.ref ? ' ref' : ''}">${isDim ? '↔' : '⛓'}</span><div><small>${isDim ? 'Bemaßung' : 'Abstand / Bindung'}${c.align === 'on' ? ' · aufeinander' : c.align === 'par' ? ' · parallel' : ''}</small><b>${c.ref ? 'anzeigend' : 'verändernd'}</b></div></div>`;
+  h += `<section><div class="kv">
+    <label>Von</label><span>${esc(K.refLabel(c.a))}</span>
+    <label>Bis</label><span>${esc(K.refLabel(c.b))}</span>
+    <label>Gemessen</label><b data-live="conMeas">${m ? G.fmt(m.cur) + ' m' : '–'}</b>`;
+  if (!c.ref && c.align !== 'on') h += `<label>Sollwert</label><div class="unit-in">${numInp(`con.${c.id}`, c.dist, 2, 'id="conVal"')}<span>m</span></div>`;
+  h += `</div>${bad ? '<p class="warn tiny">Kann nicht eingehalten werden – das Objekt ist fixiert oder andere Maße widersprechen.</p>' : ''}</section>`;
+  h += `<section><h5>Art</h5><div class="radio-list">
+    <label class="check"><input type="radio" name="cref" data-k="cref" value="drive" ${c.ref ? '' : 'checked'}> <span><b>verändernd</b> – der Wert legt die Geometrie fest</span></label>
+    <label class="check"><input type="radio" name="cref" data-k="cref" value="ref" ${c.ref ? 'checked' : ''}> <span><b>anzeigend</b> – misst nur mit, verändert nichts</span></label></div>
+    ${c.ref ? '' : `<p class="muted tiny">Bewegt wird: ${esc(mode)}${c.mode ? '' : ` („${esc(sA?.name || store.mat(sA?.layers?.[0]?.materialId)?.name || 'Objekt')}“)`}.</p>`}</section>`;
+  h += `<div class="btnrow">${c.ref || c.mode === 'edgelen' ? '' : '<button class="btn sm" data-act="cswap" title="Das andere Objekt bewegen">⇄ Anderes Objekt bewegen</button>'}<button class="btn sm" data-act="cobj">Objekt wählen</button><button class="btn sm danger" data-act="del" title="Entf">Löschen</button></div>`;
+  return h;
 }
 
 function onClick(e) {
@@ -362,6 +461,14 @@ function onClick(e) {
     case 'bgload': actions.importPlan?.(); return;
     case 'bgdel': store.checkpoint(); p.background = null; commit(); return;
     case 'dist': setTool('dist'); return;
+    case 'cobj': { const c = store.con(); if (c) store.select(c.a.id); return; }
+    case 'cswap': {
+      const c = store.con(); if (!c) return;
+      store.checkpoint();
+      const err = K.swapCon(c);
+      if (err) { store.undoStack.pop(); toast(`Nicht möglich: ${err}`, 'warn'); return; }
+      commit(); toast(`Jetzt wird „${store.byId(c.a.id)?.name || 'Objekt'}“ bewegt`, 'ok'); return;
+    }
     case 'group': groupSelected(); return;
     case 'ungroup': ungroupSelected(); return;
     case 'gsel': store.setSel(store.selectedId); store.emit('selection'); return;
