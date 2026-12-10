@@ -6,6 +6,7 @@
 // Sperren je Form: s.lk = { pts: {i: {x,y}}, len: {e: L}, line: {e: {a,b}}, c: {x,y} }
 import { store, uid } from './state.js';
 import * as G from './geometry.js';
+import { rawFrame } from './ucs.js';
 
 const EPS = 1e-4;
 
@@ -17,7 +18,18 @@ export function edgeCount(s) {
 const edgePts = (s, i) => [s.points[i], s.points[(i + 1) % s.points.length]];
 
 /** Geometrie einer Referenz: { pt, off } (Punkt, optional mit Radius-Versatz) oder { a, b } (Kante) */
+/** Bezug auf das Bezugskoordinatensystem: X-Achse, Y-Achse oder Ursprung */
+export const isUcsRef = r => !!r && (r.kind === 'ucsx' || r.kind === 'ucsy' || r.kind === 'ucso');
+/** Bezug, der sich nie bewegt (Material-Fläche oder Bezugssystem) */
+export const isFixedRef = r => r.kind === 'mat' || isUcsRef(r);
+
 export function refGeom(ref) {
+  if (isUcsRef(ref)) {
+    const { o, ux, uy } = rawFrame();
+    if (ref.kind === 'ucso') return { pt: o, off: 0 };
+    const u = ref.kind === 'ucsx' ? ux : uy;
+    return { a: o, b: { x: o.x + u.x * 10, y: o.y + u.y * 10 }, axis: true };
+  }
   const s = store.byId(ref.id);
   if (!s) return null;
   switch (ref.kind) {
@@ -40,6 +52,7 @@ const shapeName = s => s ? (s.name || store.mat(s.layers?.[0]?.materialId)?.name
 
 export function refLabel(ref, withName = true) {
   if (ref.kind === 'mat') return `nächste Kante: ${store.mat(ref.mat)?.name || ref.mat}`;
+  if (isUcsRef(ref)) return { ucsx: 'X-Achse (Bezugssystem)', ucsy: 'Y-Achse (Bezugssystem)', ucso: 'Ursprung (Bezugssystem)' }[ref.kind];
   const s = store.byId(ref.id);
   const k = {
     vertex: `Punkt ${ref.idx + 1}`, mid: `Kantenmitte ${ref.idx + 1}`, edge: `Kante ${ref.idx + 1}`,
@@ -123,7 +136,7 @@ export function measure(c) {
 // ---------- Sperren ----------
 const lk = s => (s.lk ||= {});
 export const hasPosLock = s => !!(s.lk && (Object.keys(s.lk.pts || {}).length || Object.keys(s.lk.line || {}).length || s.lk.c));
-export const canTranslate = s => !s.locked && !hasPosLock(s) && !(store.project.settings.levelLocked || {})[s.level];
+export const canTranslate = s => !!s && !s.locked && !hasPosLock(s) && !(store.project.settings.levelLocked || {})[s.level];
 
 export function toggleLock(s, kind, i) {
   const L = lk(s);
@@ -465,7 +478,7 @@ function solvePoint(c) {
 export function solveConstraints() {
   const p = store.project;
   if (!p.constraints?.length) { conflicts.clear(); return; }
-  p.constraints = p.constraints.filter(c => store.byId(c.a.id) && (c.b.kind === 'mat' || store.byId(c.b.id)));
+  p.constraints = p.constraints.filter(c => store.byId(c.a.id) && (isFixedRef(c.b) || store.byId(c.b.id)));
   conflicts.clear();
   for (let pass = 0; pass < 10; pass++) {
     let moved = false;
@@ -483,13 +496,23 @@ export function solveConstraints() {
 }
 
 /** Wählbare Bezüge eines Objekts in der Nähe von p (Weltkoordinaten), tol in m */
-export function featureAt(p, tol, shapes) {
+export function featureAt(p, tol, shapes, withUcs = false) {
   let best = null, bs = Infinity;
   const consider = (ref, d, pen, geom) => {
     if (d > tol) return;
     const sc = d + pen * tol;
     if (sc < bs) { bs = sc; best = { ref, geom }; }
   };
+  if (withUcs) {
+    // Ursprung und Achsen des Bezugssystems (Achsen = unendliche Geraden)
+    const { o } = rawFrame();
+    consider({ kind: 'ucso' }, G.dist(p, o), 0, { pt: o });
+    for (const k of ['ucsx', 'ucsy']) {
+      const g = refGeom({ kind: k }), n = unitNormal(g.a, g.b);
+      const d = Math.abs(dot(n, sub(p, g.a)));
+      consider({ kind: k }, d, 0.7, { a: add(p, n, -dot(n, sub(p, g.a))), b: add(add(p, n, -dot(n, sub(p, g.a))), sub(g.b, g.a), 0.1), axis: true });
+    }
+  }
   for (const s of shapes) {
     if (s.type === 'dim') continue;
     if (s.type === 'circle') {
@@ -515,7 +538,7 @@ export function featureAt(p, tol, shapes) {
 
 /** Nach dem Ausrichten zweier Kanten: liegt Kante A neben Kante B (ohne Überdeckung), entlang der Linie zur Mitte von B schieben */
 export function slideToOverlap(c) {
-  if (!c.align || c.b.kind === 'mat') return;
+  if (!c.align || isFixedRef(c.b)) return;
   const g = alignGeom(c);
   if (!g) return;
   const L = G.dist(g.B.a, g.B.b), dir = { x: (g.B.b.x - g.B.a.x) / L, y: (g.B.b.y - g.B.a.y) / L };
@@ -550,6 +573,7 @@ function swapCon_(c) {
   if (c.mode === 'point' && !partialRef(c.b)) return 'Der andere Bezug ist kein Punkt und keine Kante';
   if (c.align && c.b.kind !== 'edge') return 'Der andere Bezug ist keine Kante';
   if (c.b.kind === 'mat') return 'Eine Material-Fläche kann nicht bewegt werden';
+  if (isUcsRef(c.b)) return 'Das Bezugssystem wird nicht bewegt';
   if (!c.mode && (!canTranslate(store.byId(c.b.id)) || dependsOn(c.a.id, c.b.id))) return 'Das andere Objekt ist fixiert oder hängt bereits von diesem ab';
   [c.a, c.b] = [c.b, c.a];
   resetSide(c);
@@ -559,6 +583,7 @@ function swapCon_(c) {
 /** Art „verändernd“ einrichten: bestimmt, was bewegt wird. Liefert Fehlertext oder '' */
 export function makeDriving(c) { return without(c, () => makeDriving_(c)); }
 function makeDriving_(c) {
+  if (isUcsRef(c.a)) { if (isUcsRef(c.b)) return 'zwischen Achsen nicht möglich'; [c.a, c.b] = [c.b, c.a]; }
   if (!c.mode && sameBody(c.a.id, c.b.id)) {
     const s = store.byId(c.a.id);
     if (c.a.id === c.b.id && c.a.kind === 'vertex' && c.b.kind === 'vertex') {
@@ -569,7 +594,7 @@ function makeDriving_(c) {
     else if (partialRef(c.b)) { [c.a, c.b] = [c.b, c.a]; c.mode = 'point'; }
     else return 'innerhalb eines Objekts nicht veränderbar';
   } else if (!c.mode && (!canTranslate(store.byId(c.a.id)) || dependsOn(c.b.id, c.a.id))) {
-    if (c.b.kind !== 'mat' && canTranslate(store.byId(c.b.id)) && !dependsOn(c.a.id, c.b.id)) [c.a, c.b] = [c.b, c.a];
+    if (!isFixedRef(c.b) && canTranslate(store.byId(c.b.id)) && !dependsOn(c.a.id, c.b.id)) [c.a, c.b] = [c.b, c.a];
     else return 'kein beteiligtes Objekt ist verschiebbar';
   }
   resetSide(c);

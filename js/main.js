@@ -2,6 +2,8 @@ import { store, newProject, migrate, newShape } from './state.js';
 import { LEVELS, levelById, levelOf, levelVisible, levelLocked, gridFor } from './levels.js';
 import { runWizard } from './wizard.js';
 import { solveConstraints, lockViolation } from './constraints.js';
+import * as K from './constraints.js';
+import * as U from './ucs.js';
 import * as G from './geometry.js';
 import { initEditor, setTool, render, zoomFit, zoomBy, toggleSetting, exportSVGString, exportPNG, ed } from './editor.js';
 import { initProps, render as renderProps } from './props.js';
@@ -10,7 +12,7 @@ import { renderShopping, shoppingCSV } from './shopping.js';
 import { idbGet, idbSet, download, readFile } from './storage.js';
 import { openPdf, renderPdfPage, imageSize } from './pdfimport.js';
 import { dialog, confirmDlg, toast, esc } from './ui.js';
-import { patternSVG, patternId, isTreePat, PLANT_CATS } from './materials.js';
+import { patternSVG, patternId, isTreePat, PLANT_CATS, layersFor } from './materials.js';
 import { demoProject } from './demo.js';
 
 const $ = s => document.querySelector(s);
@@ -288,7 +290,9 @@ function help() {
         <tr><td><kbd>P</kbd></td><td>Fläche (Polygon)</td></tr><tr><td><kbd>R</kbd></td><td>Rechteck</td></tr>
         <tr><td><kbd>C</kbd></td><td>Kreis</td></tr><tr><td><kbd>F</kbd></td><td>Freihand / Freiform</td></tr>
         <tr><td><kbd>B</kbd></td><td>Baum / Strauch setzen</td></tr><tr><td><kbd>D</kbd></td><td>Bemaßung an Objekten – verändernd (Standard) oder anzeigend, unten rechts umschaltbar</td></tr>
-        <tr><td><kbd>A</kbd></td><td>Abstand festlegen: Punkt/Mitte/Kante des zu verschiebenden Objekts, dann Bezug anklicken</td></tr></table>
+        <tr><td><kbd>A</kbd></td><td>Abstand festlegen: Punkt/Mitte/Kante des zu verschiebenden Objekts, dann Bezug anklicken</td></tr>
+        <tr><td><kbd>T</kbd></td><td>Treppe: zwei Ecken (unten → oben) oder Breite x Lauflänge eintippen. Stufen, Steigung, Auftritt und Richtung rechts</td></tr>
+        <tr><td><kbd>K</kbd></td><td>Bezugssystem: Ursprung + Richtung klicken oder eine Kante anklicken. Koordinaten, Raster, Ortho, Rechtecke und Maßeingaben richten sich danach; Achsen und Ursprung sind Bezüge für Maße und Abstände</td></tr></table>
       <h4>Ansicht</h4><table>
         <tr><td>Mausrad</td><td>Zoomen</td></tr><tr><td>Mittlere Maus / Leertaste + Ziehen</td><td>Verschieben</td></tr>
         <tr><td><kbd>Strg</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></td><td>Rückgängig / Wiederholen</td></tr>
@@ -316,7 +320,8 @@ function help() {
 // ---------- Init ----------
 function syncToggles() {
   const st = store.project.settings;
-  $$('[data-toggle]').forEach(b => b.classList.toggle('on', !!st[b.dataset.toggle]));
+  $$('[data-toggle]').forEach(b => b.classList.toggle('on', b.dataset.toggle === 'labelsVisible' ? st.labelsVisible !== false : !!st[b.dataset.toggle]));
+  $$('[data-ucs]').forEach(b => b.classList.toggle('on', !!store.project.ucs?.on));
   $$('#modeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === st.mode));
   $$('#dimSeg button').forEach(b => b.classList.toggle('active', (b.dataset.dim === 'drive') === (st.dimDrive !== false)));
 }
@@ -343,7 +348,8 @@ function init() {
     const pm = store.mat(b.dataset.mat);
     // (bei Auswahl im Auswahl-Werkzeug nicht umschalten – Doppelklick weist dann das Material zu)
     if (pm && e.detail === 1 && (ed.tool !== 'select' || !store.selIds.length) && ['select', 'tree', 'poly', 'line', 'free'].includes(ed.tool)) {
-      if (isTreePat(pm.pattern)) { if (pm.crown) ed.treeD = pm.crown; setTool('tree'); toast(`${pm.name}: in den Plan klicken zum Pflanzen (Krone Ø ${G.fmt(ed.treeD, 1)} m)`); }
+      if (pm.calc === 'stair') { setTool('stair'); toast(`${pm.name}: zwei Ecken klicken (Antritt unten → oben) oder Breite x Länge eintippen`); }
+      else if (isTreePat(pm.pattern)) { if (pm.crown) ed.treeD = pm.crown; setTool('tree'); toast(`${pm.name}: in den Plan klicken zum Pflanzen (Krone Ø ${G.fmt(ed.treeD, 1)} m)`); }
       else if (PLANT_CATS.includes(pm.category) && pm.calc === 'length') setTool('line');
       else if (PLANT_CATS.includes(pm.category) && pm.calc === 'area' && ed.tool !== 'free') setTool('poly');
     }
@@ -353,7 +359,9 @@ function init() {
       store.checkpoint();
       const m = store.mat(b.dataset.mat);
       for (const s of list) {
-        if (s.layers.length) s.layers[0] = { materialId: m.id, thickness: m.thickness || s.layers[0].thickness };
+        // Material mit typischem Aufbau (z. B. Auffahrt): Unterbau übernehmen, wenn die Form noch keinen eigenen hat
+        if (m.stack && G.isClosed(s) && s.layers.length <= 1) s.layers = layersFor(m, id => !!store.mat(id));
+        else if (s.layers.length) s.layers[0] = { materialId: m.id, thickness: m.thickness || s.layers[0].thickness };
         else s.layers.push({ materialId: m.id, thickness: m.thickness });
       }
       store.changed(); renderProps();
@@ -394,7 +402,16 @@ function init() {
     if (ed.tool !== 'select') setTool('select');
     if (e.ctrlKey || e.metaKey) store.toggleSelect(s.id); else store.select(s.id);
   });
-  $$('[data-toggle]').forEach(b => b.addEventListener('click', () => toggleSetting(b.dataset.toggle)));
+  $$('[data-toggle]').forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.toggle === 'labelsVisible') { store.project.settings.labelsVisible = store.project.settings.labelsVisible === false; store.emit('settings'); render(); return; }
+    toggleSetting(b.dataset.toggle);
+  }));
+  $$('[data-ucs]').forEach(b => b.addEventListener('click', () => {
+    const u = store.project.ucs;
+    if (!u.on && !u.a && !u.x && !u.y) { setTool('ucs'); toast('Bezugssystem: Ursprung klicken oder eine Kante anklicken'); return; }
+    u.on = !u.on;
+    store.emit('settings'); render(); renderProps();
+  }));
   $$('#dimSeg button').forEach(b => b.addEventListener('click', () => {
     store.project.settings.dimDrive = b.dataset.dim === 'drive';
     store.emit('settings');
@@ -472,7 +489,7 @@ function init() {
     }
   }).catch(() => zoomFit());
 
-  window.__pg = { store, ed };
+  window.__pg = { store, ed, K, U };
 }
 
 init();

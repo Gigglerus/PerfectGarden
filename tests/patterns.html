@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0">
+<iframe id="f" src="../index.html?nowizard" style="width:1500px;height:900px;border:0"></iframe>
+<script>
+// Sichtprüfung: alle Verbände nebeneinander im Präsentationsmodus
+const f = document.getElementById('f');
+f.onload = () => setTimeout(() => {
+  const w = f.contentWindow, { store } = w.__pg;
+  const bonds = [['herring90', 'auff_pflaster', {}], ['herring45', 'auff_klinker', {}], ['running', 'auff_granit', {}], ['basket', 'pflaster', { bond: 'basket' }],
+    ['roman', 'platten', { bond: 'roman', formats: '60x40, 40x40, 40x20, 20x20', joint: 6 }], ['wild', 'dielen', {}], ['stack', 'auff_rasengitter', {}], ['running', 'auff_rasenfuge', { angle: 20 }]];
+  const shapes = bonds.map(([b, mat, lay], i) => {
+    const x = (i % 4) * 3.4, y = Math.floor(i / 4) * 3.4;
+    return { id: 'p' + i, type: 'poly', closed: true, rect: true, level: 'belaege', name: b, layers: [{ materialId: mat, thickness: 8 }], lay: Object.keys(lay).length ? { ...lay } : undefined,
+      points: [{ x, y }, { x: x + 3, y }, { x: x + 3, y: y + 3 }, { x, y: y + 3 }] };
+  });
+  store.load({ shapes, settings: { mode: 'present' } });
+  w.document.querySelector('#zoomFit').click();
+}, 800);
+</script>

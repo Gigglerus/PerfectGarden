@@ -1,7 +1,10 @@
 // SVG-Zeichenfläche mit CAD-Werkzeugen, Fang, Ortho und Maßeingabe
 import { store, uid } from './state.js';
 import * as G from './geometry.js';
-import { patternId, patternSVG, treeGradient, shade, rng, isTreePat } from './materials.js';
+import { patternId, patternSVG, treeGradient, shade, rng, isTreePat, layersFor } from './materials.js';
+import { layOf, layedSVG } from './paving.js';
+import * as U from './ucs.js';
+import { stairInfo, stairSVG, STAIR_DEFAULT } from './stairs.js';
 import { dialog, toast, esc } from './ui.js';
 import { isShown, isEditable, orderedShapes, levelOf, levelById, levelLocked } from './levels.js';
 import * as K from './constraints.js';
@@ -10,14 +13,14 @@ const NS = 'http://www.w3.org/2000/svg';
 const FONT = 'Inter, Segoe UI, system-ui, sans-serif';
 
 export const ed = {
-  tool: 'select', draft: null, raw: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, snap: null, drag: null,
+  tool: 'select', draft: null, labelHits: [], raw: { x: 0, y: 0 }, cur: { x: 0, y: 0 }, snap: null, drag: null,
   shift: false, alt: false, space: false, mouseIn: false, treeD: 1.5, pathW: 1.2, exporting: false, vw: 800, vh: 600, hover: null,
 };
 
 let svg, $ = {}, cmd, hintEl, coordEl, onTool = () => {};
 
-const TOOLS = ['select', 'line', 'poly', 'rect', 'circle', 'free', 'path', 'tree', 'dim', 'dist', 'calib'];
-const KEYS = { v: 'select', l: 'line', p: 'poly', r: 'rect', c: 'circle', f: 'free', w: 'path', b: 'tree', d: 'dim', a: 'dist' };
+const TOOLS = ['select', 'line', 'poly', 'rect', 'circle', 'free', 'path', 'tree', 'dim', 'dist', 'calib', 'ucs', 'stair'];
+const KEYS = { v: 'select', l: 'line', p: 'poly', r: 'rect', c: 'circle', f: 'free', w: 'path', b: 'tree', d: 'dim', a: 'dist', k: 'ucs', t: 'stair' };
 
 // ---------- Ansicht ----------
 const V = () => store.project.view;
@@ -70,7 +73,7 @@ export function setTool(t) {
   ed.draft = null; ed.drag = null; ed.hover = null;
   ed.tool = t;
   svg.dataset.tool = t;
-  if (t !== 'select' && t !== 'calib' && t !== 'dist') store.select(null);
+  if (t !== 'select' && t !== 'calib' && t !== 'dist' && t !== 'ucs') store.select(null);
   updateHint();
   renderOverlay();
   onTool(t);
@@ -79,9 +82,10 @@ export function setTool(t) {
 function updateHint() {
   const d = ed.draft, t = ed.tool;
   const H = {
-    select: 'Klicken = auswählen · ziehen = verschieben · Punkte ziehen · Doppelklick auf Kante = Punkt einfügen · Alt+Klick auf Punkt = löschen · leere Fläche ziehen = Ansicht verschieben',
+    select: 'Klicken = auswählen · ziehen = verschieben · Beschriftung einer gewählten Fläche ziehen = verschieben · Punkte ziehen · Doppelklick auf Kante = Punkt einfügen · Alt+Klick auf Punkt = löschen · leere Fläche ziehen = Ansicht verschieben',
     line: d ? 'Nächster Punkt: klicken oder eingeben – Länge (3.5), Länge<Winkel (5<90), @dx;dy · Enter/Rechtsklick = fertig · C = schließen · U = Punkt zurück' : 'Linie: Startpunkt klicken oder x;y eingeben. Am Endpunkt einer Linie ansetzen = verbinden',
     poly: d ? 'Nächster Punkt: klicken oder Länge / Länge<Winkel / @dx;dy eingeben · Startpunkt anklicken oder Enter = Fläche schließen' : 'Fläche: Startpunkt klicken oder x;y eingeben',
+    stair: d ? 'Treppe: gegenüberliegende Ecke klicken oder Breite x Lauflänge eingeben (z. B. 1.2x2.4) – die Treppe steigt in Richtung der zweiten Ecke (längere Seite) · Richtung rechts umkehren/drehen' : 'Treppe: erste Ecke am unteren Austritt klicken oder x;y eingeben',
     rect: d ? 'Gegenüberliegende Ecke klicken oder Maße eingeben: Breite x Tiefe (z. B. 4x3)' : 'Rechteck: erste Ecke klicken oder x;y eingeben',
     circle: d ? 'Radius klicken oder eingeben (d3 = Durchmesser 3 m)' : 'Kreis: Mittelpunkt klicken oder x;y eingeben',
     path: d?.type === 'path' ? `Weg (Breite ${G.fmt(ed.pathW)} m): nächsten Punkt der Mittellinie klicken · am Ende Punkt/Kante eines Objekts anklicken = Anschluss · Enter/Rechtsklick = fertig · U = Punkt zurück` : `Weg zeichnen (Breite ${G.fmt(ed.pathW)} m – Zahl tippen ändert sie): Startpunkt der Mittellinie – frei oder auf Punkt/Mitte/Kante eines Objekts`,
@@ -89,6 +93,7 @@ function updateHint() {
     tree: `Pflanze setzen: klicken · Kronendurchmesser ${G.fmt(ed.treeD)} m (Zahl eingeben zum Ändern)`,
     dim: (store.project.settings.dimDrive !== false ? 'Verändernde Bemaßung' : 'Anzeigende Bemaßung') + (d ? ': zweiten Punkt, Mitte oder Kante klicken' : ': ersten Punkt, Mitte oder Kante eines Objekts klicken (freie Punkte = einfaches Maß)') + ' · Umschalten unten rechts',
     dist: d?.type === 'dist' ? `Abstand: jetzt den Bezug anklicken – Punkt, Mitte oder Kante eines anderen Objekts oder der Grundstücksgrenze (${K.refLabel(d.a)} wird verschoben)` : 'Abstand: zuerst Punkt, Mitte oder Kante des Objekts anklicken, das verschoben werden soll',
+    ucs: d?.type === 'ucs' ? 'Bezugssystem: Punkt in Richtung der X-Achse klicken oder Winkel eintippen (z. B. 30) · Enter = Winkel beibehalten' : 'Bezugssystem festlegen: Ursprung klicken (Punkt/Mitte fangen) oder eine Kante anklicken = Ursprung am Kantenanfang, X-Achse entlang der Kante · Eingabe x;y = Ursprung',
     calib: d ? 'Kalibrieren: zweiten Punkt der bekannten Strecke klicken' : 'Grundriss kalibrieren: ersten Punkt einer Strecke mit bekannter Länge klicken (z. B. Hauswand)',
   };
   if (hintEl) hintEl.textContent = H[t] || '';
@@ -105,6 +110,7 @@ function findSnap(p, exclude) {
     if (sc < bestScore) { bestScore = sc; best = { pt: { x: pt.x, y: pt.y }, kind }; }
   };
   const d = ed.draft;
+  if (U.ucsOn()) consider(U.origin(), 'center', 0);
   if (d?.points) d.points.forEach(q => consider(q, 'end', 0));
   if (d?.a) consider(d.a, 'end', 0);
   if (d?.c) consider(d.c, 'center', 0);
@@ -146,8 +152,9 @@ function snapPoint(raw, { base = null, exclude = null } = {}) {
   let p = raw;
   if (obj) { ed.snap = obj; p = obj.pt; }
   if (ortho) {
-    const dx = p.x - base.x, dy = p.y - base.y;
-    const q = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+    // Ortho relativ zur X-Achse des Bezugssystems
+    const dx = p.x - base.x, dy = p.y - base.y, a0 = -U.ucsAngle() * Math.PI / 180;
+    const q = a0 + Math.round((Math.atan2(dy, dx) - a0) / (Math.PI / 4)) * (Math.PI / 4);
     const ux = Math.cos(q), uy = Math.sin(q);
     let len = dx * ux + dy * uy;
     if (!obj && st.snapGrid) len = Math.round(len / st.grid) * st.grid;
@@ -157,6 +164,10 @@ function snapPoint(raw, { base = null, exclude = null } = {}) {
   if (st.snapGrid && !ed.alt) {
     const g = st.grid;
     ed.snap = { kind: 'grid' };
+    if (U.ucsOn() && U.ucs().grid !== false) {
+      const q = U.toUcs(p);
+      return G.rp(U.fromUcs({ x: Math.round(q.x / g) * g, y: Math.round(q.y / g) * g }));
+    }
     return G.rp({ x: Math.round(p.x / g) * g, y: Math.round(p.y / g) * g });
   }
   return G.rp(p);
@@ -226,6 +237,7 @@ function pickMaterial(kind) {
   const p = store.project;
   let m = store.mat(store.activeMaterial) || p.materials[0];
   if (kind === 'tree' && !isTreePat(m.pattern)) m = p.materials.find(x => isTreePat(x.pattern)) || m;
+  if (kind === 'stair' && m.calc !== 'stair') m = store.mat('treppe_blockbeton') || p.materials.find(x => x.calc === 'stair') || m;
   // Weg: nur Belagsmaterial (Volumen/Fläche, keine Pflanzen/Gebäude), sonst Zierkies
   if (kind === 'path' && (!['volume', 'area'].includes(m.calc) || ['plants', 'veg', 'grass', 'water', 'roof', 'plot'].includes(m.pattern) || isTreePat(m.pattern))) m = store.mat('zierkies') || m;
   return m;
@@ -234,11 +246,11 @@ function pickMaterial(kind) {
 function addShape(base, kind) {
   const m = pickMaterial(kind);
   const st = store.project.settings;
-  const level = kind === 'tree' ? 'pflanzen' : kind === 'path' ? 'belaege' : st.activeLevel;
+  const level = kind === 'tree' ? 'pflanzen' : kind === 'path' || (kind === 'stair' && !['belaege', 'bauten'].includes(st.activeLevel)) ? 'belaege' : st.activeLevel;
   if (st.levelHidden?.[level]) { st.levelHidden[level] = false; store.emit('settings'); }
   const s = {
     id: uid(), name: '', hidden: false, locked: false, opacity: 1, color: null, excavate: false, level,
-    layers: base.type === 'dim' ? [] : [{ materialId: m.id, thickness: m.thickness || 0 }],
+    layers: base.type === 'dim' ? [] : kind === 'tree' || base.type === 'poly' && !base.closed && !base.path ? [{ materialId: m.id, thickness: m.thickness || 0 }] : layersFor(m, id => !!store.mat(id)),
     ...base,
   };
   if (s.type === 'poly' && !s.closed && s.width == null) s.width = m.calc === 'length' ? 0.05 : 0.5;
@@ -304,6 +316,7 @@ export function finishDraft(forceClose) {
     createPath(d.points, closed && d.points.length >= 3);
   }
   if (d.type === 'path') createWay(d);
+  if (d.type === 'ucs') setUcs(d.a, U.ucs().on ? U.ucsAngle() : 0);
   updateHint();
   render();
 }
@@ -318,8 +331,23 @@ function addPathPoint(p) {
 }
 
 function createRect(a, c) {
-  if (Math.abs(c.x - a.x) < 1e-6 || Math.abs(c.y - a.y) < 1e-6) return;
-  addShape({ type: 'poly', points: G.rectCorners(a, c).map(G.rp), closed: true, rect: true });
+  const A = U.toUcs(a), C = U.toUcs(c);
+  if (Math.abs(C.x - A.x) < 1e-6 || Math.abs(C.y - A.y) < 1e-6) return;
+  // Rechteck achsparallel zum Bezugssystem (ohne BKS = Weltsystem)
+  const pts = G.rectCorners(A, C).map(q => G.rp(U.fromUcs(q)));
+  addShape({ type: 'poly', points: pts, closed: true, rect: true });
+}
+
+// Treppe: Rechteck, steigt in Richtung der zweiten Ecke entlang der längeren Seite
+function createStair(a, c) {
+  const A = U.toUcs(a), C = U.toUcs(c);
+  const w = Math.abs(C.x - A.x), h = Math.abs(C.y - A.y);
+  if (w < 1e-6 || h < 1e-6) return;
+  const pts = G.rectCorners(A, C).map(q => G.rp(U.fromUcs(q)));
+  // Kanten: 0 = auf Höhe von a, 1 = bei c.x, 2 = auf Höhe von c, 3 = bei a.x
+  const s = addShape({ type: 'poly', points: pts, closed: true, rect: true, stair: { ...STAIR_DEFAULT, up: h >= w ? 2 : 1 } }, 'stair');
+  const I = stairInfo(s);
+  if (I) toast(`Treppe ${I.n} Stufen · ${G.fmt(I.rise * 100, 0)}/${G.fmt(I.tread * 100, 0)} cm · Höhe ${G.fmt(I.height)} m – Werte rechts anpassen`, 'ok');
 }
 
 function createCircle(c, r, kind) {
@@ -379,7 +407,8 @@ function onDown(e) {
   svg.setPointerCapture(e.pointerId);
   if (ed.tool === 'select') return selectDown(e, raw);
   if (ed.tool === 'dist') return distDown(raw);
-  const lv = ed.tool === 'tree' ? 'pflanzen' : ed.tool === 'path' ? 'belaege' : store.project.settings.activeLevel;
+  if (ed.tool === 'ucs') return ucsDown(raw);
+  const lv = ed.tool === 'tree' ? 'pflanzen' : ed.tool === 'path' || (ed.tool === 'stair' && !['belaege', 'bauten'].includes(store.project.settings.activeLevel)) ? 'belaege' : store.project.settings.activeLevel;
   if (ed.tool !== 'calib' && levelLocked(lv)) { toast(`Ebene „${levelById(lv).name}“ ist gesperrt – zum Zeichnen links entsperren`, 'warn'); return; }
 
   const d = ed.draft;
@@ -388,6 +417,7 @@ function onDown(e) {
     case 'line': case 'poly': addPathPoint(p); break;
     case 'path': wayDown(raw, p); break;
     case 'rect': if (!d) ed.draft = { type: 'rect', a: p }; else { ed.draft = null; createRect(d.a, p); } break;
+    case 'stair': if (!d) ed.draft = { type: 'rect', a: p, stair: true }; else { ed.draft = null; createStair(d.a, p); } break;
     case 'circle': if (!d) ed.draft = { type: 'circle', c: p }; else { ed.draft = null; createCircle(d.c, G.dist(d.c, p)); } break;
     case 'tree': createCircle(p, ed.treeD / 2, 'tree'); break;
     case 'dim': dimDown(raw, p); break;
@@ -453,10 +483,38 @@ function wayEndLine(s, idx) {
   return g?.a ? g : null;
 }
 
+// ---------- Bezugssystem festlegen ----------
+function ucsDown(raw) {
+  const d = ed.draft;
+  if (!d) {
+    const shapes = orderedShapes().slice().reverse().filter(isShown);
+    const f = K.featureAt(raw, 10 / V().s, shapes);
+    if (f && f.ref.kind === 'edge') { const g = K.refGeom(f.ref); setUcs(g.a, G.angleDeg(g.a, g.b), `an ${K.refLabel(f.ref)}`); return; }
+    const p = f?.geom.pt ? G.rp(f.geom.pt) : snapPoint(raw);
+    ed.draft = { type: 'ucs', a: p };
+    updateHint(); renderOverlay();
+    return;
+  }
+  const p = snapPoint(raw, { base: d.a });
+  if (same(p, d.a)) return;
+  ed.draft = null;
+  setUcs(d.a, G.angleDeg(d.a, p));
+}
+
+/** Bezugssystem setzen: Ursprung o (Welt), Winkel der X-Achse in Grad */
+export function setUcs(o, a, how = '') {
+  store.checkpoint();
+  store.project.ucs = { ...(store.project.ucs || {}), on: true, x: G.r6(o.x), y: G.r6(o.y), a: G.r6(((a % 360) + 360) % 360) };
+  if (ed.tool === 'ucs') setTool('select');
+  store.changed();
+  store.emit('settings');
+  toast(`Bezugssystem ${how ? how + ' ' : ''}gesetzt – X-Achse ${G.fmt(store.project.ucs.a, 1)}°. Koordinaten, Raster, Ortho und Maßeingaben gelten jetzt im Bezugssystem`, 'ok');
+}
+
 // ---------- Bemaßung (verändernd / anzeigend) ----------
 function dimFeature(raw) {
   const shapes = orderedShapes().slice().reverse().filter(isShown);
-  return K.featureAt(raw, 10 / V().s, shapes);
+  return K.featureAt(raw, 10 / V().s, shapes, U.ucsOn());
 }
 
 function featurePoint(f, raw) {
@@ -477,6 +535,10 @@ function dimDown(raw, p) {
 
 /** Bemaßung zwischen zwei Bezügen an Objekten anlegen */
 function createAssocDim(ra, rb) {
+  if (K.isUcsRef(ra)) {
+    if (K.isUcsRef(rb)) { toast('Bitte mindestens einen Bezug an einem Objekt wählen', 'warn'); return; }
+    [ra, rb] = [rb, ra]; // Bezugssystem ist immer der feste Bezug
+  }
   const drive = store.project.settings.dimDrive !== false;
   const m = K.measure({ a: ra, b: rb, side: 0 });
   if (!m) { toast('Maß lässt sich nicht bestimmen', 'warn'); return; }
@@ -498,7 +560,7 @@ function createAssocDim(ra, rb) {
 function distFeature(raw) {
   const d = ed.draft;
   const shapes = orderedShapes().slice().reverse().filter(s => (d ? isShown(s) && !K.sameBody(s.id, d.a.id) : isEditable(s)));
-  return K.featureAt(raw, 12 / V().s, shapes);
+  return K.featureAt(raw, 12 / V().s, shapes, !!d && U.ucsOn());
 }
 
 function distDown(raw) {
@@ -525,7 +587,7 @@ async function distDialog(a, bClicked) {
   const cur0 = curOf(bClicked);
   if (cur0 == null) { toast('Abstand lässt sich nicht bestimmen', 'warn'); return; }
   const aEdge = a.kind === 'edge', partial = a.kind === 'vertex' || a.kind === 'edge';
-  const edgeCase = b => aEdge && (b.kind === 'edge' || b.kind === 'mat');
+  const edgeCase = b => aEdge && ['edge', 'mat', 'ucsx', 'ucsy'].includes(b.kind);
   const grouped = !!store.byId(a.id)?.group;
   const r = await dialog({
     title: 'Abstand festlegen',
@@ -617,6 +679,15 @@ function selectDown(e, raw) {
       return;
     }
   }
+  // Beschriftung einer gewählten Fläche ziehen = Beschriftung verschieben
+  const lh = !e.ctrlKey && !e.metaKey && labelAt(sp);
+  if (lh && store.isSel(lh.id) && isEditable(store.byId(lh.id))) {
+    const s = store.byId(lh.id), c = G.shapeCenter(s);
+    const w = { x: (lh.x - V().ox) / V().s, y: (lh.y - V().oy) / V().s };
+    ed.drag = { kind: 'label', id: s.id, start: raw, off0: { x: w.x - c.x, y: w.y - c.y }, started: false };
+    if (store.selIds.length > 1) store.selectOnly(s.id);
+    return;
+  }
   const hit = hitTest(raw);
   if (e.ctrlKey || e.metaKey) {
     // Strg+Klick: Mehrfachauswahl
@@ -685,6 +756,13 @@ function dragEdit(d, raw) {
   }
   const s = store.byId(d.id);
   if (!s) return;
+  if (d.kind === 'label') {
+    if (!d.started) { if (G.dist(S(raw), S(d.start)) < 3) return; store.checkpoint(); d.started = true; }
+    s.labelPos = 'free';
+    s.labelOff = { x: G.r6(d.off0.x + raw.x - d.start.x), y: G.r6(d.off0.y + raw.y - d.start.y) };
+    render();
+    return;
+  }
   if (d.kind === 'move') {
     if (d.blocked) return;
     if (!d.started) {
@@ -1025,13 +1103,13 @@ function parsePoint(text, base) {
     const [ls, as] = t.split('<');
     const L = G.parseNum(ls), A = G.parseNum(as);
     if (!isFinite(L) || !isFinite(A)) return null;
-    const r = (A * Math.PI) / 180;
+    const r = ((A + U.ucsAngle()) * Math.PI) / 180; // Winkel relativ zur X-Achse des Bezugssystems
     return G.rp({ x: base.x + Math.cos(r) * L, y: base.y - Math.sin(r) * L });
   }
   const pair = splitPair(t, !base || rel);
   if (pair) {
-    if (rel) return base ? G.rp({ x: base.x + pair[0], y: base.y - pair[1] }) : null;
-    return G.rp({ x: pair[0], y: -pair[1] });
+    if (rel) { if (!base) return null; const v = U.vecFromUcs(pair[0], pair[1]); return G.rp({ x: base.x + v.x, y: base.y + v.y }); }
+    return G.rp(U.fromUcs({ x: pair[0], y: pair[1] }));
   }
   const L = G.parseNum(t);
   if (isFinite(L) && base) {
@@ -1064,13 +1142,14 @@ export function runCommand(text) {
     if (p) createCircle(p, ed.treeD / 2, 'tree'); else bad();
     return;
   }
-  if (t === 'rect' && d) {
+  if ((t === 'rect' || t === 'stair') && d) {
     let pair = splitPair(text.replace(/\s+/g, ''), true);
     if (!pair) { const n = G.parseNum(text); if (isFinite(n)) pair = [n, n]; }
     if (!pair) return bad();
-    const sx = Math.sign(ed.cur.x - d.a.x) || 1, sy = Math.sign(ed.cur.y - d.a.y) || 1;
+    const A = U.toUcs(d.a), C = U.toUcs(ed.cur);
+    const sx = Math.sign(C.x - A.x) || 1, sy = Math.sign(C.y - A.y) || -1;
     ed.draft = null;
-    createRect(d.a, G.rp({ x: d.a.x + pair[0] * sx, y: d.a.y + pair[1] * sy }));
+    (t === 'stair' ? createStair : createRect)(d.a, G.rp(U.fromUcs({ x: A.x + pair[0] * sx, y: A.y + pair[1] * sy })));
     updateHint();
     return;
   }
@@ -1084,6 +1163,10 @@ export function runCommand(text) {
     return;
   }
   if (t === 'select') { bad(); return; }
+  if (t === 'ucs' && d) {
+    const n = G.parseNum(text.replace(/^</, '').replace('°', ''));
+    if (isFinite(n) && !/[;x@]/i.test(text)) { ed.draft = null; setUcs(d.a, n); updateHint(); return; }
+  }
 
   const p = parsePoint(text, lastPoint());
   if (!p) return bad();
@@ -1092,9 +1175,11 @@ export function runCommand(text) {
     case 'line': case 'poly': addPathPoint(p); break;
     case 'path': if (!d) ed.draft = { type: 'path', points: [p], refs: [null] }; else if (!same(d.points[d.points.length - 1], p)) { d.points.push(p); (d.refs ||= []).push(null); } break;
     case 'rect': ed.draft = { type: 'rect', a: p }; break;
+    case 'stair': ed.draft = { type: 'rect', a: p, stair: true }; break;
     case 'circle': ed.draft = { type: 'circle', c: p }; break;
     case 'dim': if (!d) ed.draft = { type: 'dim', a: p }; else { ed.draft = null; createDim(d.a, p); } break;
     case 'calib': if (!d) ed.draft = { type: 'calib', a: p }; else { ed.draft = null; doCalibrate(d.a, p); } break;
+    case 'ucs': if (!d) ed.draft = { type: 'ucs', a: p }; else { ed.draft = null; setUcs(d.a, G.angleDeg(d.a, p)); } break;
   }
   updateHint();
   renderOverlay();
@@ -1102,10 +1187,10 @@ export function runCommand(text) {
 
 function updateCoords() {
   if (!coordEl) return;
-  const p = ed.cur;
-  let s = `X ${G.fmt(p.x)}  Y ${G.fmt(-p.y)}`;
+  const p = ed.cur, q = U.toUcs(p);
+  let s = `${U.ucsOn() ? 'BKS  ' : ''}X ${G.fmt(q.x)}  Y ${G.fmt(q.y)}`;
   const b = lastPoint();
-  if (b && ed.tool !== 'select') s += `   ·   L ${G.fmt(G.dist(b, p))} m  ∠ ${G.fmt(G.angleDeg(b, p), 1)}°`;
+  if (b && ed.tool !== 'select') s += `   ·   L ${G.fmt(G.dist(b, p))} m  ∠ ${G.fmt(U.relAngle(G.angleDeg(b, p)), 1)}°`;
   coordEl.textContent = s;
 }
 
@@ -1117,6 +1202,17 @@ function gridPaths() {
   let g = st.grid || 0.5;
   while (g * v.s < 9) g *= g * v.s < 3 ? 10 : 2;
   const major = g * 5;
+  const isMaj = t => Math.abs(t / major - Math.round(t / major)) < 1e-6;
+  if (U.ucsOn() && U.ucs().grid !== false && (U.ucsAngle() || U.origin().x || U.origin().y)) {
+    // Raster im Bezugssystem (gedreht / verschoben)
+    const cs = [[0, 0], [ed.vw, 0], [0, ed.vh], [ed.vw, ed.vh]].map(([sx, sy]) => U.toUcs({ x: (sx - v.ox) / v.s, y: (sy - v.oy) / v.s }));
+    const u0 = Math.min(...cs.map(c => c.x)), u1 = Math.max(...cs.map(c => c.x)), w0 = Math.min(...cs.map(c => c.y)), w1 = Math.max(...cs.map(c => c.y));
+    let a = '', b = '';
+    const seg = (p, q) => { const P = S(U.fromUcs(p)), Q = S(U.fromUcs(q)); return `M${n2(P.x)} ${n2(P.y)}L${n2(Q.x)} ${n2(Q.y)}`; };
+    for (let u = Math.floor(u0 / g) * g; u <= u1; u += g) { const l = seg({ x: u, y: w0 }, { x: u, y: w1 }); if (isMaj(u)) b += l; else a += l; }
+    for (let w = Math.floor(w0 / g) * g; w <= w1; w += g) { const l = seg({ x: u0, y: w }, { x: u1, y: w }); if (isMaj(w)) b += l; else a += l; }
+    return [a, b];
+  }
   const x0 = -v.ox / v.s, y0 = -v.oy / v.s, x1 = (ed.vw - v.ox) / v.s, y1 = (ed.vh - v.oy) / v.s;
   let a = '', b = '';
   for (let x = Math.floor(x0 / g) * g; x <= x1; x += g) {
@@ -1203,6 +1299,22 @@ function roofSVG(s, stroke, pat) {
   return face([m1, m2, c, d], 0.15) + line(ln(m1, m2));
 }
 
+// Verlegemuster (Steine/Platten/Dielen) einer Fläche, zwischengespeichert je Form
+const layCache = new Map();
+function layFill(s, lay, poly, color, present, need) {
+  color = lay.color || color;
+  const clipId = 'lc-' + s.id;
+  const key = JSON.stringify([poly, s.points?.[lay.origin | 0], lay, color, present, Math.round(Math.log2(V().s) * 2)]);
+  let r = layCache.get(s.id);
+  if (!r || r.key !== key) {
+    if (layCache.size > 300) layCache.clear();
+    r = { key, ...layedSVG({ s, lay, poly, color, clipId, pxPerM: V().s, present }) };
+    layCache.set(s.id, r);
+  }
+  need.set(clipId, r.clip);
+  return `<g clip-path="url(#${clipId})"${present ? '' : ' opacity="0.8"'}>${r.body}</g>`;
+}
+
 function shapeSVG(s, present, need) {
   const { fill, color, pat } = fillFor(s, present, need);
   const stroke = shade(color, -0.4);
@@ -1216,6 +1328,12 @@ function shapeSVG(s, present, need) {
           + `<path d="${d}" fill="none" stroke="#8d3b2f" stroke-width="2.2" stroke-dasharray="16 5 3 5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></g>`;
       }
       const isBuilding = pat === 'roof' || pat === 'glass' || pat === 'carport';
+      if (s.stair && s.points.length === 4) {
+        // Treppe: Fläche, Stufenlinien, Lauflinie mit Pfeil nach oben
+        return `<g opacity="${op}"><path d="${d}" fill="${fill}" fill-opacity="${present ? 1 : 0.6}" stroke="${stroke}" stroke-width="${present ? 1.4 : 1.6}" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>${stairSVG(s, stroke, present)}</g>`;
+      }
+      const lay = !isBuilding && layOf(s, topMat(s));
+      if (lay) return `<g opacity="${op}">${layFill(s, lay, G.outline(s), color, present, need)}<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${present ? 1.2 : 1.5}" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></g>`;
       const shadow = present && (pat === 'roof' || pat === 'hedge' || pat === 'glass') ? ' filter="url(#pg-shadow)"' : '';
       const dash = pat === 'carport' ? ' stroke-dasharray="8 4"' : '';
       return `<g opacity="${op}"><path d="${d}" fill="${fill}" fill-opacity="${present || isBuilding ? (pat === 'glass' ? 0.8 : 1) : 0.6}" stroke="${stroke}" stroke-width="${present ? 1.2 : 1.5}"${dash} vector-effect="non-scaling-stroke" stroke-linejoin="round"${shadow}/>`
@@ -1226,6 +1344,8 @@ function shapeSVG(s, present, need) {
       const center = s.smooth ? G.flattenSmooth(s.points, false) : s.points;
       const poly = G.pathOutline(center, Math.max(s.width || 1, 0.05), wayEndLine(s, 0), wayEndLine(s, s.points.length - 1));
       const pd = G.lineD(poly, true);
+      const lay = layOf(s, topMat(s));
+      if (lay) return `<g opacity="${op}">${layFill(s, lay, poly, color, present, need)}<path d="${pd}" fill="none" stroke="${stroke}" stroke-width="${present ? 1.2 : 1.5}" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></g>`;
       return `<g opacity="${op}"><path d="${pd}" fill="${fill}" fill-opacity="${present ? 1 : 0.6}" stroke="${stroke}" stroke-width="${present ? 1.2 : 1.5}" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`
         + (present ? '' : `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1" vector-effect="non-scaling-stroke" stroke-dasharray="10 4 2 4" opacity="0.8"/>`) + '</g>';
     }
@@ -1235,6 +1355,8 @@ function shapeSVG(s, present, need) {
   }
   if (s.type === 'circle') {
     if (isTreePat(pat)) return plantSVG(s, pat, color, stroke, op, present, need, topMat(s)?.bloom);
+    const lay = layOf(s, topMat(s));
+    if (lay) return `<g opacity="${op}">${layFill(s, lay, G.outline(s), color, present, need)}<circle cx="${s.cx}" cy="${s.cy}" r="${s.r}" fill="none" stroke="${stroke}" stroke-width="${present ? 1 : 1.5}" vector-effect="non-scaling-stroke"/></g>`;
     return `<circle cx="${s.cx}" cy="${s.cy}" r="${s.r}" fill="${fill}" fill-opacity="${present ? 1 : 0.6}" stroke="${stroke}" stroke-width="${present ? 1 : 1.5}" vector-effect="non-scaling-stroke" opacity="${op}"/>`;
   }
   return '';
@@ -1335,9 +1457,48 @@ function dimSVG(s, sel) {
     + TXT(m.x + nx * 11 * up, m.y + ny * 11 * up, `${G.fmt(L)} m`, { size: 12, weight: 600, fill: col, rot: uprightAngle(a, b) });
 }
 
+// Bildschirmposition der Flächenbeschriftung: Zentrum, Ecke (nw/ne/sw/se) oder frei verschoben
+function labelAnchor(s, pos) {
+  const c = G.shapeCenter(s);
+  if (pos === 'free') return S({ x: c.x + (s.labelOff?.x || 0), y: c.y + (s.labelOff?.y || 0) });
+  const sc = S(c);
+  if (!['nw', 'ne', 'sw', 'se'].includes(pos)) return sc;
+  const b = G.shapeBBox(s);
+  const corner = { x: pos[1] === 'w' ? b.minX : b.maxX, y: pos[0] === 'n' ? b.minY : b.maxY };
+  let best = null, bd = Infinity;
+  for (const p of G.outline(s)) { const d = G.dist(p, corner); if (d < bd) { bd = d; best = p; } }
+  const q = S(best || c), L = G.dist(q, sc) || 1, k = Math.min(48, L * 0.5);
+  return { x: q.x + ((sc.x - q.x) / L) * k, y: q.y + ((sc.y - q.y) / L) * k };
+}
+// Trefferflächen der Beschriftungen (Bildschirm) zum Verschieben mit der Maus
+function labelHit(s, x, y, w, h) { if (!ed.exporting) ed.labelHits.push({ id: s.id, x, y, w, h }); }
+function labelAt(sp) {
+  for (let i = ed.labelHits.length - 1; i >= 0; i--) {
+    const h = ed.labelHits[i];
+    if (Math.abs(sp.x - h.x) <= h.w / 2 + 3 && Math.abs(sp.y - h.y) <= h.h / 2 + 3) return h;
+  }
+  return null;
+}
+
+// Achsen des Bezugssystems
+function ucsSVG() {
+  if (!U.ucsOn() || ed.exporting) return '';
+  const o = S(U.origin()), { ux, uy } = U.axes(), far = 20000;
+  const line = (u, col) => `<line x1="${n2(o.x - u.x * far)}" y1="${n2(o.y - u.y * far)}" x2="${n2(o.x + u.x * far)}" y2="${n2(o.y + u.y * far)}" stroke="${col}" stroke-width="1" stroke-dasharray="12 4 2 4" opacity="0.5"/>`;
+  const arrow = (u, col, lab) => {
+    const L = 62, e = { x: o.x + u.x * L, y: o.y + u.y * L }, nx = -u.y, ny = u.x;
+    return `<line x1="${n2(o.x)}" y1="${n2(o.y)}" x2="${n2(e.x)}" y2="${n2(e.y)}" stroke="${col}" stroke-width="2.4"/>`
+      + `<path d="M${n2(e.x + u.x * 10)} ${n2(e.y + u.y * 10)}L${n2(e.x + nx * 5)} ${n2(e.y + ny * 5)}L${n2(e.x - nx * 5)} ${n2(e.y - ny * 5)}Z" fill="${col}"/>`
+      + TXT(e.x + u.x * 22, e.y + u.y * 22, lab, { size: 12.5, weight: 700, fill: col });
+  };
+  return line(ux, '#c62828') + line(uy, '#2e7d32') + arrow(ux, '#c62828', "X'") + arrow(uy, '#2e7d32', "Y'")
+    + `<rect x="${n2(o.x - 4.5)}" y="${n2(o.y - 4.5)}" width="9" height="9" fill="#fff" stroke="#24311f" stroke-width="1.6"/>`;
+}
+
 function labelsSVG(present) {
   const p = store.project, st = p.settings;
   let out = '';
+  ed.labelHits = [];
   for (const s of orderedShapes(p.shapes)) {
     if (!isShown(s)) continue;
     const sel = store.selIds.length === 1 && s.id === store.selectedId;
@@ -1351,18 +1512,41 @@ function labelsSVG(present) {
       const sc = S(c);
       const A = G.shapeArea(s);
       const isTree = isTreePat(m?.pattern) && s.type === 'circle';
-      if (levelOf(s) === 'grundstueck') {
+      const SI = stairInfo(s);
+      if (SI && st.labelsVisible !== false && s.labelPos !== 'none') {
+        // „unten“ / „oben“ außen an den Austritten
+        const mb = S({ x: (SI.bottom[0].x + SI.bottom[1].x) / 2, y: (SI.bottom[0].y + SI.bottom[1].y) / 2 });
+        const mt = S({ x: (SI.top[0].x + SI.top[1].x) / 2, y: (SI.top[0].y + SI.top[1].y) / 2 });
+        const L = G.dist(mb, mt) || 1, ux = (mt.x - mb.x) / L, uy = (mt.y - mb.y) / L;
+        out += TXT(mt.x + ux * 12, mt.y + uy * 12, 'oben', { size: 11.5, weight: 700, fill: '#1e5b3a' });
+        out += TXT(mb.x - ux * 12, mb.y - uy * 12, 'unten', { size: 11, weight: 600, fill: '#5d4037' });
+      }
+      const lp = s.labelPos || 'auto', plot = levelOf(s) === 'grundstueck';
+      const labOn = st.labelsVisible !== false && lp !== 'none';
+      if (!labOn) { /* Beschriftung ausgeblendet */ }
+      else if (plot && lp === 'auto') {
         // Grundstücksbeschriftung unten links außerhalb, damit sie nicht unter anderen Flächen liegt
         const bl = S({ x: b.minX, y: b.maxY });
-        out += TXT(bl.x + 6, bl.y + 12, `${s.name || m?.name || 'Grundstück'} · ${G.fmt(A, 1)} m²`, { size: 11.5, weight: 600, fill: '#8d3b2f', anchor: 'start' });
-      } else if (isTree) {
+        const txt = `${s.name || m?.name || 'Grundstück'} · ${G.fmt(A, 1)} m²`;
+        out += TXT(bl.x + 6, bl.y + 12, txt, { size: 11.5, weight: 600, fill: '#8d3b2f', anchor: 'start' });
+        labelHit(s, bl.x + 6 + txt.length * 3.3, bl.y + 12, txt.length * 6.6, 16);
+      } else if (isTree && lp === 'auto') {
         if (showDims || (present && sw > 60)) out += TXT(sc.x, sc.y + sh / 2 + 10, `${s.name || m?.name || ''}${showDims ? ' · Ø ' + G.fmt(s.r * 2) + ' m' : ''}`, { size: 11, fill: '#2b3a26' });
-      } else if (sw > 46 && sh > 26) {
-        const name = s.name || (present ? m?.name : '') || '';
-        if (name && sw > 80) {
-          out += TXT(sc.x, sc.y - 8, name, { size: 12, weight: 600 });
-          out += TXT(sc.x, sc.y + 8, `${G.fmt(A)} m²`, { size: 11, fill: '#4a5a44' });
-        } else out += TXT(sc.x, sc.y, `${G.fmt(A)} m²`, { size: 11, weight: 600 });
+      } else if ((sw > 46 && sh > 26) || lp !== 'auto') {
+        let an = labelAnchor(s, lp === 'auto' ? 'center' : lp);
+        if (SI && lp === 'auto') {
+          // Treppe: Info neben die Lauflinie
+          const a = S(SI.bottom[0]), b = S(SI.bottom[1]), L = G.dist(a, b) || 1;
+          an = { x: an.x + ((b.x - a.x) / L) * L * 0.25, y: an.y + ((b.y - a.y) / L) * L * 0.25 };
+        }
+        const name = s.name || (present || lp !== 'auto' || plot ? m?.name : '') || '';
+        const col = plot ? '#8d3b2f' : '#24311f';
+        const sub = SI ? `${SI.n} Stg. ${G.fmt(SI.rise * 100, 0)}/${G.fmt(SI.tread * 100, 0)} · ↑ ${G.fmt(SI.height)} m` : `${G.fmt(A)} m²`;
+        if ((name || SI) && (sw > 80 || lp !== 'auto' || SI)) {
+          if (name) out += TXT(an.x, an.y - 8, name, { size: 12, weight: 600, fill: col });
+          out += TXT(an.x, an.y + (name ? 8 : 0), sub, { size: 11, fill: plot ? col : '#4a5a44', weight: SI ? 600 : 400 });
+          labelHit(s, an.x, an.y, Math.max(name.length * 7, 60), 34);
+        } else { out += TXT(an.x, an.y, `${G.fmt(A)} m²`, { size: 11, weight: 600, fill: col }); labelHit(s, an.x, an.y, 60, 18); }
       }
       if (showDims) {
         if (s.type === 'poly' && !s.smooth) out += edgeLabels(s.points, true, c, undefined, s);
@@ -1371,13 +1555,14 @@ function labelsSVG(present) {
       }
     } else if (s.type === 'poly') {
       if (showDims && !s.smooth) out += edgeLabels(s.points, false, null, undefined, s);
-      else if (showDims || (present && s.name)) {
+      else if (showDims || (present && s.name && st.labelsVisible !== false && s.labelPos !== 'none')) {
         const pts = s.points, k = Math.floor((pts.length - 1) / 2);
         const a = S(pts[k]), bb = S(pts[k + 1] || pts[k]);
         out += TXT((a.x + bb.x) / 2, (a.y + bb.y) / 2 - 12, `${s.name || m?.name || ''} ${G.fmt(G.shapeLength(s))} m`, { size: 11, rot: uprightAngle(a, bb) });
       }
     }
   }
+  out += ucsSVG();
   out += constraintsSVG(present);
   out += scaleBar(present);
   return out;
@@ -1536,7 +1721,7 @@ export function renderOverlay() {
     const L = G.dist(a, b);
     if (L < 1e-9) return '';
     const sa = S(a), sb = S(b);
-    return TXT((sa.x + sb.x) / 2, (sa.y + sb.y) / 2 - 12, `${G.fmt(L)} m · ${G.fmt(G.angleDeg(a, b), 1)}°`, { size: 12, weight: 600, fill: ACC, rot: uprightAngle(sa, sb) });
+    return TXT((sa.x + sb.x) / 2, (sa.y + sb.y) / 2 - 12, `${G.fmt(L)} m · ${G.fmt(U.relAngle(G.angleDeg(a, b)), 1)}°`, { size: 12, weight: 600, fill: ACC, rot: uprightAngle(sa, sb) });
   };
   if (d) {
     if (d.type === 'path') {
@@ -1563,7 +1748,7 @@ export function renderOverlay() {
       const a = S(d.c), r = G.dist(a, c);
       o += `<circle cx="${a.x}" cy="${a.y}" r="${r}" fill="rgba(30,123,79,0.08)" stroke="${ACC}" stroke-width="2"/><line x1="${a.x}" y1="${a.y}" x2="${c.x}" y2="${c.y}" stroke="${ACC}" stroke-dasharray="4 4"/>`;
       o += TXT((a.x + c.x) / 2, (a.y + c.y) / 2 - 12, `r = ${G.fmt(G.dist(d.c, ed.cur))} m`, { size: 12, weight: 600, fill: ACC });
-    } else if (d.type === 'dim' || d.type === 'calib') {
+    } else if (d.type === 'dim' || d.type === 'calib' || d.type === 'ucs') {
       const a = S(d.a);
       o += `<line x1="${a.x}" y1="${a.y}" x2="${c.x}" y2="${c.y}" stroke="${d.type === 'calib' ? '#d84315' : ACC}" stroke-width="2" stroke-dasharray="${d.type === 'calib' ? '6 4' : 'none'}"/>`;
       o += live(d.a, ed.cur);
@@ -1618,6 +1803,12 @@ function selectionOverlay() {
 }
 
 function featureSVG(ref, col, strong) {
+  if (K.isUcsRef(ref)) {
+    const g = K.refGeom(ref);
+    if (g.pt) { const c = S(g.pt); return `<circle cx="${c.x}" cy="${c.y}" r="8" fill="none" stroke="${col}" stroke-width="2.5"/>`; }
+    const a = S(g.a), u = { x: g.b.x - g.a.x, y: g.b.y - g.a.y }, l = Math.hypot(u.x, u.y) || 1, f = 20000;
+    return `<line x1="${n2(a.x - u.x / l * f)}" y1="${n2(a.y - u.y / l * f)}" x2="${n2(a.x + u.x / l * f)}" y2="${n2(a.y + u.y / l * f)}" stroke="${col}" stroke-width="3" opacity="0.7"/>`;
+  }
   const g = K.refGeom(ref);
   const s = store.byId(ref.id);
   if (!g || !s) return '';

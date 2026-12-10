@@ -61,8 +61,10 @@
           <button data-tool="circle" title="Kreis (C)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="currentColor" fill-opacity=".15"/><path d="M12 12h8" stroke-dasharray="2 2"/></svg><span>Kreis</span><kbd>C</kbd></button>
           <button data-tool="free" title="Freihand / Freiform (F)"><svg viewBox="0 0 24 24"><path d="M5 15c2-6 6-9 9-7s-2 6 1 8 4-3 4-6" /></svg><span>Freihand</span><kbd>F</kbd></button>
           <button data-tool="path" title="Weg als Spline – Mittellinie zeichnen, Breite unten wählen (W)"><svg viewBox="0 0 24 24"><path d="M3 19c4-1 5-6 9-7s5-5 9-7" stroke-width="5" stroke-opacity=".25"/><path d="M3 19c4-1 5-6 9-7s5-5 9-7" stroke-dasharray="3 2"/></svg><span>Weg</span><kbd>W</kbd></button>
+          <button data-tool="stair" title="Treppe: zwei Ecken klicken, steigt zur zweiten Ecke (T)"><svg viewBox="0 0 24 24"><path d="M4 20h4v-4h4v-4h4V8h4"/><path d="M6 8l5-5m0 0H7.5M11 3v3.5"/></svg><span>Treppe</span><kbd>T</kbd></button>
           <button data-tool="tree" title="Baum / Strauch (B)"><svg viewBox="0 0 24 24"><circle cx="12" cy="11" r="7" fill="currentColor" fill-opacity=".15"/><path d="M12 11v10M9 14l3-3 3 3"/></svg><span>Pflanze</span><kbd>B</kbd></button>
           <button data-tool="dist" title="Abstand festlegen und binden (A)"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="6" height="6" rx="1"/><circle cx="18" cy="16" r="3"/><path d="M9 11l6.5 3" stroke-dasharray="2 2"/><path d="M4 20h7M4 18v4M11 18v4"/></svg><span>Abstand</span><kbd>A</kbd></button>
+          <button data-tool="ucs" title="Bezugssystem festlegen: Ursprung und X-Achse klicken oder eine Kante anklicken (K)"><svg viewBox="0 0 24 24"><path d="M5 19V5M5 19h14"/><path d="m3 7 2-2 2 2M17 17l2 2-2 2"/><path d="M5 19 16 8" stroke-dasharray="2 2"/></svg><span>Bezug</span><kbd>K</kbd></button>
           <button data-tool="dim" title="Bemaßung (D)"><svg viewBox="0 0 24 24"><path d="M4 16h16M4 12v8M20 12v8M7 8h10"/><path d="M9 6l-2 2 2 2M15 6l2 2-2 2"/></svg><span>Maß</span><kbd>D</kbd></button>
         </div>
       </div>
@@ -100,6 +102,8 @@
             <button data-toggle="snapObj" title="Objektfang (F3)">Fang</button>
             <button data-toggle="ortho" title="Ortho 0°/45°/90° (F8, oder Shift halten)">Ortho</button>
             <button data-toggle="showDims" title="Kantenlängen aller Flächen anzeigen">Kantenmaße</button>
+            <button data-toggle="labelsVisible" title="Beschriftungen der Flächen (Name, m²) ein-/ausblenden">Beschriftung</button>
+            <button data-ucs="1" title="Bezugssystem (BKS) ein-/ausschalten – Koordinaten, Raster, Ortho und Rechtecke folgen seinen Achsen">BKS</button>
             <button data-toggle="dimsVisible" title="Alle Maße, Bemaßungen und Abstandsbindungen ein-/ausblenden">Bemaßung</button>
             <label class="pathbox" id="pathBox" title="Breite des Weges – gilt für neue Wege">Wegbreite <input id="pathW" value="1,20" inputmode="decimal"> m</label>
             <div class="seg mini" id="dimSeg" title="Art der neuen Bemaßung">

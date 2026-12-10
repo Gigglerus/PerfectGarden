@@ -5,6 +5,7 @@ export const CALC = {
   area: 'Fläche',
   length: 'Länge / Umfang',
   count: 'Stück je Objekt',
+  stair: 'Treppe (aus Stufen)',
   none: 'nicht berechnen',
 };
 
@@ -14,6 +15,7 @@ export const PATTERNS = {
   plants: 'Bepflanzung', hedge: 'Hecke', tree: 'Baum/Strauch', roof: 'Gebäude/Dach', glass: 'Glas', carport: 'Carport (offen)',
   pool: 'Pool', hatch: 'Schraffur', plot: 'Grundstück',
   conifer: 'Nadelbaum', fruit: 'Obstbaum', shrub: 'Strauch', veg: 'Gemüsebeet',
+  cobble: 'Natursteinpflaster', clinker: 'Klinker', grid: 'Rasengitter/Rasenfuge', asphalt: 'Asphalt',
 };
 
 /** Muster, die als Einzelpflanze (Kreis mit Krone) gesetzt werden */
@@ -180,9 +182,49 @@ export function defaultMaterials() {
     M({ id: 'frostschutz', name: 'Frostschutzkies 0/32', category: 'Schüttgut', unit: 't', color: '#a69c8c', pattern: 'gravel', thickness: 30, density: 1.65, compaction: 1.3, price: 25 }),
     M({ id: 'sand', name: 'Sand 0/2', category: 'Schüttgut', unit: 't', color: '#e3cf9f', pattern: 'sand', thickness: 5, density: 1.5, compaction: 1.15, price: 35 }),
     M({ id: 'beton', name: 'Beton C20/25 (Fertigbeton)', category: 'Beton', unit: 'm³', color: '#b4b1ab', pattern: 'concrete', thickness: 15, density: 2.4, compaction: 1, waste: 5, price: 165 }),
-    M({ id: 'pflaster', name: 'Betonpflaster 8 cm', category: 'Beläge', calc: 'area', unit: 'm²', color: '#a1887f', pattern: 'paving', thickness: 8, density: 2.3, waste: 5, price: 25 }),
-    M({ id: 'platten', name: 'Terrassenplatten 60×60', category: 'Beläge', calc: 'area', unit: 'Stk', factor: 2.78, color: '#d3cbbf', pattern: 'slabs', thickness: 3, density: 2.3, waste: 5, price: 18 }),
+    M({ id: 'pflaster', name: 'Betonpflaster 8 cm', category: 'Beläge', calc: 'area', unit: 'm²', color: '#a1887f', pattern: 'paving', thickness: 8, density: 2.3, waste: 5, price: 25, stack: [['splitt', 4], ['schotter', 20]] }),
+    M({ id: 'platten', name: 'Terrassenplatten 60×60', category: 'Beläge', calc: 'area', unit: 'Stk', factor: 2.78, color: '#d3cbbf', pattern: 'slabs', thickness: 4, density: 2.3, waste: 5, price: 18, stack: [['splitt', 4], ['schotter', 20]] }),
     M({ id: 'dielen', name: 'Terrassendielen Holz/WPC', category: 'Beläge', calc: 'area', unit: 'm²', color: '#a47148', pattern: 'wood', thickness: 2.5, density: 0.8, waste: 10, price: 55 }),
+    // Auffahrt: befahrbare Beläge mit typischem Aufbau (stack = weitere Schichten [Material, Dicke cm])
+    M({ id: 'auff_pflaster', name: 'Betonpflaster befahrbar 8 cm', category: 'Auffahrt', calc: 'area', unit: 'm²', color: '#9a8f86', pattern: 'paving', thickness: 8, density: 2.3, waste: 5, price: 26,
+      lay: { bond: 'herring90', w: 20, h: 10, joint: 4 }, stack: [['splitt', 4], ['schotter', 25], ['frostschutz', 20]], info: 'Pkw-Auffahrt, Fischgrät verzahnt am besten' }),
+    M({ id: 'auff_verbund', name: 'Verbundpflaster (Doppel-T) 8 cm', category: 'Auffahrt', calc: 'area', unit: 'm²', color: '#8f8a84', pattern: 'paving', thickness: 8, density: 2.3, waste: 5, price: 21,
+      lay: { bond: 'running', w: 20, h: 16.5, joint: 4 }, stack: [['splitt', 4], ['schotter', 25], ['frostschutz', 20]] }),
+    M({ id: 'auff_granit', name: 'Granit-Kleinpflaster 9/11', category: 'Auffahrt', calc: 'area', unit: 'm²', color: '#9e9e9a', pattern: 'cobble', thickness: 10, density: 2.7, waste: 8, price: 55,
+      lay: { bond: 'running', w: 10, h: 10, joint: 10, vary: 0.4 }, stack: [['splitt', 5], ['schotter', 25], ['frostschutz', 20]], info: 'Naturstein, ca. 0,23 t/m²' }),
+    M({ id: 'auff_klinker', name: 'Pflasterklinker 20 × 10 × 5,2', category: 'Auffahrt', calc: 'area', unit: 'Stk', color: '#9c4a32', pattern: 'clinker', thickness: 5.2, density: 2.1, waste: 5, price: 0.95,
+      lay: { bond: 'herring45', w: 20, h: 10, joint: 3, vary: 0.25 }, stack: [['splitt', 4], ['schotter', 25], ['frostschutz', 20]] }),
+    M({ id: 'auff_grossformat', name: 'Großformatpflaster 40 × 20 × 8', category: 'Auffahrt', calc: 'area', unit: 'm²', color: '#a8a39a', pattern: 'paving', thickness: 8, density: 2.3, waste: 6, price: 34,
+      lay: { bond: 'running', w: 40, h: 20, joint: 4, offset: 0.333 }, stack: [['splitt', 4], ['schotter', 25], ['frostschutz', 20]] }),
+    M({ id: 'auff_rasengitter', name: 'Rasengitterstein 60 × 40 × 8', category: 'Auffahrt', calc: 'area', unit: 'Stk', color: '#a5a29a', pattern: 'grid', thickness: 8, density: 1.6, waste: 3, price: 3.2,
+      lay: { bond: 'stack', w: 60, h: 40, joint: 6 }, stack: [['splitt', 4], ['schotter', 25]], info: 'Kammern mit Rasensubstrat füllen' }),
+    M({ id: 'auff_rasenfuge', name: 'Rasenfugenpflaster 24 × 16 × 8', category: 'Auffahrt', calc: 'area', unit: 'm²', color: '#9b968e', pattern: 'grid', thickness: 8, density: 2.0, waste: 5, price: 29,
+      lay: { bond: 'running', w: 24, h: 16, joint: 30, jointColor: '#6f9f45' }, stack: [['splitt', 4], ['schotter', 25]] }),
+    M({ id: 'auff_kies', name: 'Kiesauffahrt (Kies 8/16 auf Kiesgitter)', category: 'Auffahrt', unit: 't', color: '#cbbf9f', pattern: 'gravel', thickness: 5, density: 1.55, compaction: 1.1, price: 60,
+      stack: [['kiesgitter', 4], ['schotter', 25], ['frostschutz', 15]], info: 'Waben verhindern Spurrillen' }),
+    M({ id: 'auff_schotterrasen', name: 'Schotterrasen 0/32', category: 'Auffahrt', unit: 't', color: '#a5ad86', pattern: 'gravel', thickness: 15, density: 1.8, compaction: 1.25, price: 38,
+      stack: [['schotter', 20]], info: 'Schotter-Substrat-Gemisch, mit Rasensaat einsäen' }),
+    M({ id: 'auff_beton', name: 'Betonfläche befahrbar C25/30 (16 cm)', category: 'Auffahrt', unit: 'm³', color: '#b9b6ae', pattern: 'concrete', thickness: 16, density: 2.4, compaction: 1, waste: 5, price: 175,
+      stack: [['frostschutz', 30]], info: 'mit Baustahlmatte und Dehnfugen' }),
+    M({ id: 'auff_asphalt', name: 'Asphalt (Tragdeckschicht 8 cm)', category: 'Auffahrt', calc: 'area', unit: 'm²', color: '#4f5154', pattern: 'asphalt', thickness: 8, density: 2.4, waste: 3, price: 38,
+      stack: [['schotter', 20], ['frostschutz', 25]] }),
+    // Treppen: Menge aus Stufenzahl, Breite, Auftritt und Steigung (stairCalc: len | area | vol | count)
+    M({ id: 'treppe_blockbeton', name: 'Blockstufen Beton 100 × 35 × 15', category: 'Treppen', calc: 'stair', stairCalc: 'len', unit: 'Stk', color: '#b7b3ab', pattern: 'concrete', thickness: 15, density: 2.4, price: 48,
+      stack: [['beton', 15], ['frostschutz', 20]], info: 'Stückzahl = Stufenlänge ÷ 1 m, auf Betonfundament' }),
+    M({ id: 'treppe_blockgranit', name: 'Granit-Blockstufen 100 × 35 × 15', category: 'Treppen', calc: 'stair', stairCalc: 'len', unit: 'Stk', color: '#9c9a96', pattern: 'concrete', thickness: 15, density: 2.7, price: 125,
+      stack: [['beton', 15], ['frostschutz', 20]] }),
+    M({ id: 'treppe_ortbeton', name: 'Betontreppe (Ortbeton C25/30)', category: 'Treppen', calc: 'stair', stairCalc: 'vol', unit: 'm³', color: '#bdb9b1', pattern: 'concrete', thickness: 0, density: 2.4, waste: 5, price: 175,
+      stack: [['frostschutz', 20]], info: 'massiv gegossen, Volumen aus Lauf und Höhe' }),
+    M({ id: 'treppe_fliesen', name: 'Stufenbelag Feinsteinzeug (Tritt + Setzstufe)', category: 'Treppen', calc: 'stair', stairCalc: 'area', unit: 'm²', color: '#cfc7bb', pattern: 'slabs', thickness: 2, density: 2.3, waste: 12, price: 55,
+      stack: [['beton', 15]], info: 'auf Betontreppe, inkl. Setzstufen' }),
+    M({ id: 'treppe_naturstein', name: 'Natursteinplatten-Stufen (Legstufen)', category: 'Treppen', calc: 'stair', stairCalc: 'area', unit: 'm²', color: '#b8ab95', pattern: 'slabs', thickness: 4, density: 2.6, waste: 10, price: 90,
+      stack: [['beton', 15]] }),
+    M({ id: 'treppe_holz', name: 'Holzstufen Lärche (Trittstufe 4 cm)', category: 'Treppen', calc: 'stair', stairCalc: 'len', unit: 'm', color: '#a47148', pattern: 'wood', thickness: 4, density: 0.6, waste: 8, price: 38,
+      info: 'Trittstufen auf Wangen oder Unterkonstruktion' }),
+    M({ id: 'treppe_palisade', name: 'Gartentreppe Holz-Palisaden / Rundholz', category: 'Treppen', calc: 'stair', stairCalc: 'len', unit: 'm', color: '#8d6845', pattern: 'wood', thickness: 10, density: 0.6, waste: 5, price: 24,
+      stack: [['splitt', 5]], info: 'Stufen mit Kies oder Rindenmulch hinterfüllt' }),
+    M({ id: 'treppe_wpc', name: 'WPC-Stufen (Tritt + Setzstufe)', category: 'Treppen', calc: 'stair', stairCalc: 'area', unit: 'm²', color: '#7d6a5a', pattern: 'wood', thickness: 2.5, density: 1.2, waste: 10, price: 65 }),
+    M({ id: 'kiesgitter', name: 'Kiesgitter / Kieswaben', category: 'Zubehör', calc: 'area', unit: 'm²', color: '#e9e6df', pattern: 'hatch', thickness: 4, waste: 5, price: 13 }),
     M({ id: 'vlies', name: 'Unkrautvlies', category: 'Zubehör', calc: 'area', unit: 'm²', color: '#455a64', pattern: 'hatch', waste: 15, price: 1.2 }),
     M({ id: 'wasser', name: 'Teich / Wasser', category: 'Wasser', unit: 'm³', color: '#4fa3d1', pattern: 'water', thickness: 80, density: 1, compaction: 1, price: 0 }),
     M({ id: 'staudenbeet', name: 'Staudenbeet (7 Stk/m²)', category: 'Pflanzen', calc: 'area', unit: 'Stk', factor: 7, color: '#9ccc65', pattern: 'plants', price: 4.5 }),
@@ -199,6 +241,11 @@ export function defaultMaterials() {
     M({ id: 'spiel', name: 'Spielgerät / Sandkasten', category: 'Bauten', calc: 'count', unit: 'Stk', color: '#e0b25a', pattern: 'sand', price: 400 }),
     ...plantCatalog(),
   ];
+}
+
+/** Schichtaufbau für ein Material: oberste Schicht + typischer Unterbau (stack) */
+export function layersFor(m, has = () => true) {
+  return [{ materialId: m.id, thickness: m.thickness || 0 }, ...(m.stack || []).filter(([id]) => has(id)).map(([id, t]) => ({ materialId: id, thickness: t }))];
 }
 
 // ---------- Umrechnung ----------
@@ -220,12 +267,23 @@ export function layerQuantity(m, thicknessCm, geo) {
       q.length = geo.length; break;
     case 'count':
       q.count = 1; break;
+    case 'stair': {
+      const I = geo.stair;
+      if (!I) break;
+      const sc = m.stairCalc || 'len';
+      if (sc === 'len') { q.length = I.n * I.width; q.w = q.length * I.tread * t * (m.density || 0); }
+      else if (sc === 'area') { q.area = I.n * I.width * (I.tread + I.rise); if (m.density > 0) { q.vf = q.area * t; q.w = q.vf * m.density; } }
+      else if (sc === 'vol') { q.vf = I.width * I.run * (I.height / 2 + 0.1); q.vl = q.vf; q.w = q.vf * (m.density || 0); }
+      else q.count = I.n;
+      break;
+    }
   }
   return q;
 }
 
 // Bestellmenge aus aufsummierten Mengen
 export function orderQty(m, r) {
+  if (m.calc === 'stair') return orderQty({ ...m, calc: { len: 'length', area: 'area', vol: 'volume', count: 'count' }[m.stairCalc || 'len'], unit: m.unit || 'Stk' }, r);
   const w = 1 + (+m.waste || 0) / 100;
   const unit = (m.unit || '').trim();
   switch (m.calc) {
@@ -237,7 +295,8 @@ export function orderQty(m, r) {
       return { qty: Math.ceil((r.vl * w * 1000) / m.packLiters - 1e-9), unit, dec: 0 };
     }
     case 'area': {
-      const q = r.area * w * (+m.factor || 1);
+      // Stück aus Verlegemustern (r.pcs) + übrige Fläche × Faktor
+      const q = ((r.area - (r.pcsArea || 0)) * (+m.factor || 1) + (r.pcs || 0)) * w;
       return isPieceUnit(unit) ? { qty: Math.ceil(q - 1e-9), unit, dec: 0 } : { qty: q, unit: unit || 'm²', dec: 2 };
     }
     case 'length': {
@@ -327,6 +386,26 @@ export function patternSVG(id, kind, c, bloom = null) {
           s += `<rect x="${f3(x)}" y="${f3(row * bh)}" width="${bw}" height="${bh}" fill="${shade(c, (R() - 0.5) * 0.14)}" stroke="${dk2}" stroke-width="0.006"/>`;
         }
       return P(0.4, 0.2, s);
+    }
+    case 'cobble': case 'clinker': {
+      const bw = kind === 'cobble' ? 0.1 : 0.2, bh = 0.1;
+      for (let row = 0; row < 4; row++)
+        for (let k = -1; k < 4; k++) {
+          const x = k * bw + (row % 2 ? bw / 2 : 0);
+          s += `<rect x="${f3(x)}" y="${f3(row * bh)}" width="${bw}" height="${bh}" rx="${kind === 'cobble' ? 0.02 : 0}" fill="${shade(c, (R() - 0.5) * 0.3)}" stroke="${dk2}" stroke-width="0.008"/>`;
+        }
+      return P(kind === 'cobble' ? 0.3 : 0.6, 0.4, s);
+    }
+    case 'grid': {
+      const w = 0.6, h = 0.4;
+      s = `<rect x="0.01" y="0.01" width="${w - 0.02}" height="${h - 0.02}" fill="${c}" stroke="${dk2}" stroke-width="0.008"/>`;
+      for (let i = 0; i < 3; i++) for (let k = 0; k < 2; k++) s += `<rect x="${f3(0.06 + i * 0.18)}" y="${f3(0.06 + k * 0.17)}" width="0.12" height="0.11" fill="#6f9f45"/>`;
+      return P(w, h, s);
+    }
+    case 'asphalt': {
+      const w = 0.3;
+      for (let i = 0; i < 70; i++) s += `<circle cx="${f3(R() * w)}" cy="${f3(R() * w)}" r="${f3(0.002 + R() * 0.004)}" fill="${pick([lt, lt2, dk])}" opacity="0.7"/>`;
+      return P(w, w, s);
     }
     case 'slabs': {
       const w = 0.6;

@@ -8,13 +8,13 @@ export const LEVELS = [
   { id: 'gebaeude', z: 3, name: 'Bestehende Gebäude', desc: 'Wohnhaus, Garage, Carport …', color: '#7b6f63', shop: false, mat: 'haus',
     cats: ['Gebäude'] },
   { id: 'untergrund', z: 1, name: 'Vorhandener Untergrund', desc: 'Bestand: Rasen, Erde, Pflaster …', color: '#9e8a5c', shop: false, mat: 'rasen',
-    cats: ['Bestand', 'Rasen', 'Erde & Substrat', 'Schüttgut', 'Beläge', 'Beton', 'Wasser'] },
+    cats: ['Bestand', 'Rasen', 'Erde & Substrat', 'Schüttgut', 'Beläge', 'Auffahrt', 'Beton', 'Wasser'] },
   { id: 'belaege', z: 2, name: 'Neue Untergründe', desc: 'Terrassensteine, Wege, Rinnen …', color: '#6d7f8c', shop: true, mat: 'pflaster',
-    cats: ['Beläge', 'Schüttgut', 'Beton', 'Rasen', 'Erde & Substrat', 'Einfassung', 'Entwässerung', 'Zubehör', 'Wasser'] },
+    cats: ['Beläge', 'Auffahrt', 'Treppen', 'Schüttgut', 'Beton', 'Rasen', 'Erde & Substrat', 'Einfassung', 'Entwässerung', 'Zubehör', 'Wasser'] },
   { id: 'pflanzen', z: 5, name: 'Pflanzen & Bäume', desc: 'Bäume, Hecken, Beete', color: '#2e7d32', shop: true, mat: 'baum',
     cats: [...PLANT_CATS, 'Erde & Substrat', 'Rasen'] },
   { id: 'bauten', z: 4, name: 'Bauten & Ausstattung', desc: 'Hütten, Pools, Bänke …', color: '#a0522d', shop: true, mat: 'gartenhaus',
-    cats: ['Bauten', 'Wasser', 'Erde & Substrat'] },
+    cats: ['Bauten', 'Treppen', 'Wasser', 'Erde & Substrat'] },
 ];
 
 export const LEVEL_IDS = LEVELS.map(l => l.id);

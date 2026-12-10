@@ -1,0 +1,161 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0">
+<iframe id="f" src="../index.html?nowizard" style="width:1500px;height:900px;border:0"></iframe>
+<pre id="out">running</pre>
+<script>
+// Test: Auffahrt-Materialien, Verlegemuster + Editor, Bezugssystem, Beschriftungen
+const out = [];
+const log = (...a) => out.push(a.join(' '));
+const ok = (c, msg) => log(c ? 'OK  ' : 'FAIL', msg);
+const f = document.getElementById('f');
+f.onload = () => setTimeout(run, 800);
+async function run() {
+  const w = f.contentWindow, d = f.contentDocument;
+  w.addEventListener('error', e => log('ERR', e.message));
+  try {
+    const { store } = w.__pg;
+    store.load({ shapes: [] });
+    const svg = d.getElementById('canvas');
+    const r = svg.getBoundingClientRect();
+    const v = store.project.view; v.s = 40; v.ox = 100; v.oy = 700;
+    const at = (x, y) => ({ clientX: r.left + 100 + x * 40, clientY: r.top + 700 - y * 40 });
+    const ev = (t, x, y, extra = {}) => svg.dispatchEvent(new w.PointerEvent(t, { bubbles: true, button: 0, pointerId: 1, ...at(x, y), ...extra }));
+    const click = (x, y) => { ev('pointermove', x, y); ev('pointerdown', x, y); ev('pointerup', x, y); };
+    const key = (k, target = w) => target.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true }));
+    const cmd = d.getElementById('cmd');
+    const type = t => { cmd.value = t; key('Enter', cmd); };
+    const near = (a, b, e = 1e-3) => Math.abs(a - b) < e;
+
+    // 1. Auffahrt-Material mit Aufbau
+    store.activeMaterial = 'auff_pflaster';
+    key('r'); click(0, 0); ev('pointermove', 3, 3); type('6x5');
+    let s = store.project.shapes.at(-1);
+    ok(s.layers.length === 4 && s.layers.map(l => l.materialId).join() === 'auff_pflaster,splitt,schotter,frostschutz', 'Auffahrt mit Schichtaufbau: ' + s.layers.map(l => l.materialId + ' ' + l.thickness).join(' / '));
+    const clip = d.querySelector(`#lc-${s.id}`);
+    ok(!!clip, 'Clip-Pfad für Verlegemuster vorhanden');
+    const stones = [...d.querySelectorAll('#pg-shapes g[clip-path] path')].reduce((a, p) => a + (p.getAttribute('d').match(/M/g) || []).length, 0);
+    ok(stones > 1000, 'Steine gezeichnet: ' + stones);
+
+    // 2. Alle Verbände erzeugen Steine, Stückzahl plausibel
+    const P = await import(new URL('../js/paving.js', f.src).href);
+    for (const bond of Object.keys(P.BONDS)) {
+      const lay = { ...P.layDefault({ pattern: 'paving' }), bond, formats: bond === 'roman' ? '60x40, 40x40, 40x20, 20x20' : bond === 'wild' ? '100,200,300' : '' };
+      const res = P.layStones(lay, [0, 0, 3, 3]);
+      log('    ', bond, 'Steine', res?.count, 'Stk/m²', P.piecesPerM2(lay).toFixed(2));
+      ok(res && res.count > 10, 'Verband ' + bond);
+    }
+    ok(near(P.piecesPerM2({ bond: 'stack', w: 60, h: 60, joint: 0 }), 1 / 0.36, 1e-6), '60×60 ohne Fuge = 2,78 Stk/m²');
+    ok(near(P.piecesPerM2({ bond: 'herring90', w: 20, h: 10, joint: 0 }), 50, 1e-6), 'Fischgrät 20×10 = 50 Stk/m²');
+
+    // 3. Muster-Editor öffnen, Verband ändern, übernehmen
+    store.select(s.id);
+    d.querySelector('[data-act="pave"]').click();
+    await new Promise(r => setTimeout(r, 50));
+    const dlg = d.getElementById('dlg');
+    ok(dlg.open && dlg.querySelector('#pvAll path'), 'Editor offen mit Vorschau');
+    log('    info:', dlg.querySelector('#pvInfo').textContent.replace(/\s+/g, ' '));
+    const fmt = dlg.querySelector('[name=fmt]');
+    fmt.value = [...fmt.options].find(o => o.textContent.startsWith('Quadratpflaster 16')).value;
+    fmt.dispatchEvent(new w.Event('change', { bubbles: true }));
+    dlg.querySelector('[name=bond]').value = 'running'; dlg.querySelector('[name=bond]').dispatchEvent(new w.Event('change', { bubbles: true }));
+    dlg.querySelector('[name=angle]').value = '45'; dlg.querySelector('[name=angle]').dispatchEvent(new w.Event('input', { bubbles: true }));
+    dlg.returnValue = '0'; dlg.close('0');
+    await new Promise(r => setTimeout(r, 50));
+    ok(s.lay && s.lay.bond === 'running' && s.lay.w === 16 && s.lay.angle === 45, 'Muster übernommen: ' + JSON.stringify(s.lay));
+
+    // 4. Platten in Stück: Einkaufsliste aus Format
+    store.activeMaterial = 'platten';
+    key('Escape'); key('r'); click(10, 0); ev('pointermove', 12, 3); type('4x3');
+    const pl = store.project.shapes.at(-1);
+    d.querySelector('[data-view="shopping"]').click();
+    const row = [...d.querySelectorAll('#shopTable tbody tr')].find(tr => tr.textContent.includes('Terrassenplatten'));
+    log('    ', row?.textContent.replace(/\s+/g, ' '));
+    d.querySelector('[data-view="plan"]').click();
+
+    // 5. Bezugssystem per Werkzeug: Ursprung (2;1), Winkel 30°
+    key('Escape'); key('k'); type('2;1'); type('30');
+    const u = store.project.ucs;
+    ok(u.on && near(u.x, 2) && near(-u.y, 1) && near(u.a, 30), 'BKS gesetzt ' + JSON.stringify(u));
+    // Rechteck im BKS: Ecke im Ursprung, 4x2
+    store.activeMaterial = 'rasen';
+    key('r'); type('0;0'); type('4x2');
+    const rr = store.project.shapes.at(-1);
+    const ang = Math.atan2(-(rr.points[1].y - rr.points[0].y), rr.points[1].x - rr.points[0].x) * 180 / Math.PI;
+    ok(near(ang, 30, 0.01) || near(ang, -150, 0.01), 'Rechteck entlang BKS-Achse, Winkel ' + ang.toFixed(2));
+    // Polarkoordinate relativ zum BKS
+    key('Escape'); key('l'); type('0;0'); type('5<0'); key('Enter');
+    const ln = store.project.shapes.at(-1);
+    const la = Math.atan2(-(ln.points[1].y - ln.points[0].y), ln.points[1].x - ln.points[0].x) * 180 / Math.PI;
+    ok(near(la, 30, 0.01), 'Linie 5<0 läuft entlang X\' (' + la.toFixed(2) + '°)');
+    key('Escape');
+
+    // 6. Abstand Punkt → Y-Achse binden
+    const { K, U } = w.__pg;
+    store.checkpoint();
+    const c = K.addConstraint({ id: pl.id, kind: 'vertex', idx: 0 }, { kind: 'ucsy' }, 1.5, {});
+    store.changed();
+    const q = U.toUcs(pl.points[0]);
+    ok(c && near(Math.abs(q.x), 1.5, 1e-3), 'Punkt 1,5 m von Y-Achse: x\'=' + q.x.toFixed(4));
+    // BKS drehen → gebundenes Objekt folgt
+    d.querySelector('[data-view="plan"]').click();
+    store.select(null);
+    const inpA = d.querySelector('[data-k="ucs.a"]'); inpA.value = '40'; inpA.dispatchEvent(new w.Event('change', { bubbles: true }));
+    ok(near(Math.abs(U.toUcs(pl.points[0]).x), 1.5, 1e-3), 'nach Drehung weiterhin 1,5 m');
+    // Maß an X-Achse über Werkzeug D
+    const xAxisPt = U.fromUcs({ x: 3, y: 0 }), wp = { x: (xAxisPt.x), y: -xAxisPt.y };
+    Object.assign(store.project.view, { s: 40, ox: 100, oy: 700 });
+    key('d'); click(pl.points[2].x, -pl.points[2].y); click(wp.x, wp.y);
+    const dim = store.project.constraints.at(-1);
+    ok(dim.kind === 'dim' && dim.b.kind === 'ucsx', 'Bemaßung Punkt → X-Achse: ' + K.refLabel(dim.a) + ' → ' + K.refLabel(dim.b));
+    key('Escape');
+
+    // 7. Beschriftung: Ecke, frei ziehen, ausblenden
+    store.select(s.id);
+    const sel = d.querySelector('[data-k="labelPos"]'); sel.value = 'nw'; sel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    ok(s.labelPos === 'nw', 'Beschriftung oben links');
+    const { ed } = w.__pg;
+    const h = ed.labelHits.find(x => x.id === s.id);
+    ok(!!h, 'Trefferfläche der Beschriftung');
+    const sx = h.x, sy = h.y;
+    const pe = (t, x, y) => svg.dispatchEvent(new w.PointerEvent(t, { bubbles: true, button: 0, pointerId: 1, clientX: r.left + x, clientY: r.top + y }));
+    pe('pointerdown', sx, sy); pe('pointermove', sx + 40, sy + 20); pe('pointermove', sx + 80, sy + 40); pe('pointerup', sx + 80, sy + 40);
+    ok(s.labelPos === 'free' && s.labelOff, 'Beschriftung frei verschoben ' + JSON.stringify(s.labelOff));
+    const n1 = d.getElementById('pg-labels').textContent.includes('m²');
+    d.querySelector('[data-toggle="labelsVisible"]').click();
+    const n2 = d.getElementById('pg-labels').textContent.includes('m²');
+    ok(n1 && !n2, 'alle Beschriftungen ausblendbar');
+    d.querySelector('[data-toggle="labelsVisible"]').click();
+
+    // 7b. Treppe: Werkzeug T, 1,2 × 2,4 m, Holz, Richtung umkehren, Einkaufsliste
+    d.querySelector('[data-ucs]').click(); // BKS aus
+    Object.assign(store.project.view, { s: 40, ox: 100, oy: 700 });
+    store.activeMaterial = 'treppe_holz';
+    key('Escape'); key('t'); click(16, 0); ev('pointermove', 17, 3); type('1.2x2.4');
+    const tr = store.project.shapes.at(-1);
+    ok(tr.stair && tr.stair.up === 2 && tr.layers[0].materialId === 'treppe_holz', 'Treppe angelegt ' + JSON.stringify(tr.stair));
+    ok(d.getElementById('pg-labels').textContent.includes('oben') && d.getElementById('pg-labels').textContent.includes('unten'), 'Beschriftung oben/unten');
+    store.select(tr.id);
+    log('    panel:', d.querySelector('.stair-box').textContent.replace(/\s+/g, ' ').slice(0, 160));
+    const top0 = JSON.stringify(tr.points[2]);
+    d.querySelector('[data-act="stflip"]').click();
+    ok(tr.stair.up === 0, 'Richtung umgekehrt');
+    const hIn = d.querySelector('[data-k="st.height"]'); hIn.value = '1,2'; hIn.dispatchEvent(new w.Event('change', { bubbles: true }));
+    ok(Math.abs(tr.stair.rise * 8 - 120) < 0.01 || Math.abs(tr.stair.rise * Math.round(2.4 / 0.32) - 120) < 0.5, 'Höhe → Steigung ' + tr.stair.rise);
+    store.activeMaterial = 'treppe_blockbeton';
+    key('Escape'); key('t'); click(19, 0); ev('pointermove', 22, 1); type('3x1.5');
+    const tb = store.project.shapes.at(-1);
+    ok(tb.stair.up === 1, 'breite Treppe steigt entlang der längeren Seite');
+    d.querySelector('[data-view="shopping"]').click();
+    for (const tx of ['Holzstufen', 'Blockstufen']) log('    ', [...d.querySelectorAll('#shopTable tbody tr')].find(r => r.textContent.includes(tx))?.textContent.replace(/\s+/g, ' '));
+    d.querySelector('[data-view="plan"]').click();
+    key('Escape');
+
+    // 8. Undo stellt BKS-Winkel wieder her
+    store.undo(); store.undo(); store.undo();
+    log('    BKS nach Undo', JSON.stringify(store.project.ucs));
+    store.project.settings.mode = 'present'; d.querySelector('[data-mode="present"]').click();
+    store.select(null);
+    log('defs', d.getElementById('pg-defs').childElementCount);
+  } catch (e) { log('EXC', e.message, e.stack); }
+  document.getElementById('out').textContent = out.join('\n');
+}
+</script>

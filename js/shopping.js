@@ -1,7 +1,9 @@
 // Einkaufsliste: Mengen je Material aus allen Formen
 import { store } from './state.js';
 import * as G from './geometry.js';
-import { layerQuantity, orderQty, CALC } from './materials.js';
+import { layerQuantity, orderQty, CALC, isPieceUnit } from './materials.js';
+import { layOf, piecesPerM2 } from './paving.js';
+import { stairInfo } from './stairs.js';
 import { esc } from './ui.js';
 import { download } from './storage.js';
 import { levelById, levelOf } from './levels.js';
@@ -9,7 +11,14 @@ import { levelById, levelOf } from './levels.js';
 export function shapeGeo(s) {
   const A = G.shapeArea(s), L = G.shapeLength(s);
   const closed = G.isClosed(s);
-  return { area: closed ? A : L * (s.width || 0), length: L, closed };
+  return { area: closed ? A : L * (s.width || 0), length: L, closed, stair: stairInfo(s) };
+}
+
+/** Stückzahl der obersten Schicht aus dem Verlegemuster (Format + Fuge), wenn in Stück bestellt wird */
+export function layPieces(s, li, m, geo) {
+  if (li !== 0 || m.calc !== 'area' || !isPieceUnit(m.unit)) return 0;
+  const lay = layOf(s, m);
+  return lay ? geo.area * piecesPerM2(lay) : 0;
 }
 
 export function computeShopping(project = store.project) {
@@ -27,8 +36,10 @@ export function computeShopping(project = store.project) {
       depth += (+ly.thickness || 0) / 100;
       if (m.calc === 'none') return;
       const q = layerQuantity(m, ly.thickness, geo);
+      q.pcs = layPieces(s, li, m, geo);
       details.push({ shape: s, li, m, q, thickness: +ly.thickness || 0 });
-      const r = agg.get(m.id) || { m, n: 0, area: 0, length: 0, vf: 0, vl: 0, w: 0, count: 0 };
+      const r = agg.get(m.id) || { m, n: 0, area: 0, length: 0, vf: 0, vl: 0, w: 0, count: 0, pcs: 0, pcsArea: 0 };
+      if (q.pcs) { r.pcs += q.pcs; r.pcsArea += q.area; }
       r.n++; r.area += q.area; r.length += q.length; r.vf += q.vf; r.vl += q.vl; r.w += q.w; r.count += q.count;
       agg.set(m.id, r);
     });

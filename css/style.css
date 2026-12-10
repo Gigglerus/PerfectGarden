@@ -390,3 +390,23 @@ body[data-tool="path"] .pathbox { display: flex; }
 .sidebar.left > .panel { flex-shrink: 0; }
 .sidebar.left > .palette-panel { min-height: 230px; max-height: 42vh; }
 .sidebar.left > .panel.grow { flex: 1 0 140px; }
+
+/* ---------- Verlegemuster-Editor ---------- */
+.pave { display: grid; grid-template-columns: 1fr 340px; gap: 18px; }
+.pave-form .field { margin-bottom: 8px; }
+.pave-row2 { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; }
+.pave-row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pave-row3 input, .pave-row2 select { width: 100%; min-width: 0; }
+.pave-form input[type=color] { width: 44px; height: 30px; padding: 2px; }
+.pave-inline { display: flex; align-items: center; gap: 6px; }
+.pave-inline .check { margin: 0; }
+.pave-btns { display: flex; align-items: center; gap: 6px; margin: -2px 0 10px; flex-wrap: wrap; }
+.pave-btns select { border: 1px solid var(--line2); border-radius: 8px; padding: 4px 6px; }
+.pave-preview svg { width: 100%; height: 170px; background: #f4f1e6; border: 1px solid var(--line); border-radius: 10px; display: block; }
+.pave-cap { font-size: 11.5px; font-weight: 600; color: var(--muted); margin: 4px 0 3px; }
+.pave-info { margin-top: 10px; font-size: 13px; display: grid; gap: 4px; }
+.lay-sum { font-size: 12.5px; margin: 2px 0; }
+@media (max-width: 760px) { .pave { grid-template-columns: 1fr; } }
+
+.stair-box { margin: 10px 0 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #f8f9f5; }
+.stair-box h5 { margin-top: 0; }

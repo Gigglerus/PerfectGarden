@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0">
+<iframe id="f" src="../index.html?nowizard" style="width:1500px;height:900px;border:0"></iframe>
+<script>
+// Sichtprüfung: Treppen in verschiedenen Materialien und Richtungen
+const f = document.getElementById('f');
+f.onload = () => setTimeout(() => {
+  const w = f.contentWindow, { store } = w.__pg;
+  const mats = [['treppe_blockbeton', 2], ['treppe_fliesen', 0], ['treppe_holz', 1], ['treppe_blockgranit', 3], ['treppe_palisade', 2], ['treppe_wpc', 0]];
+  const shapes = mats.map(([m, up], i) => {
+    const x = (i % 3) * 3.2, y = Math.floor(i / 3) * 3.4, W = 1.6, H = 2.6;
+    return { id: 's' + i, type: 'poly', closed: true, rect: true, level: 'belaege', layers: [{ materialId: m, thickness: 4 }], stair: { up, tread: 30, rise: 16, steps: null },
+      points: [{ x, y }, { x: x + W, y }, { x: x + W, y: y + H }, { x, y: y + H }] };
+  });
+  store.load({ shapes, settings: { mode: location.hash === '#plan' ? 'plan' : 'present' } });
+  w.document.querySelector('#zoomFit').click();
+}, 800);
+</script>

@@ -6,7 +6,7 @@ export const uid = () => Math.random().toString(36).slice(2, 10);
 export const DEFAULT_SETTINGS = {
   grid: 0.5, gridAuto: true, showGrid: true, snapGrid: true, snapObj: true, ortho: false, showDims: false,
   mode: 'plan', excavLoosen: 1.25, excavDensity: 1.8,
-  dimDrive: true, dimsVisible: true, activeLevel: 'belaege', levelHidden: {}, levelLocked: {}, palAll: false, pendingBase: null,
+  dimDrive: true, dimsVisible: true, labelsVisible: true, activeLevel: 'belaege', levelHidden: {}, levelLocked: {}, palAll: false, pendingBase: null,
 };
 
 export function newProject() {
@@ -17,6 +17,7 @@ export function newProject() {
     shapes: [],
     constraints: [],
     groups: {},
+    ucs: { on: false, x: 0, y: 0, a: 0, grid: true },
     background: null,
     settings: { ...DEFAULT_SETTINGS },
     view: { ox: 80, oy: 500, s: 30 },
@@ -44,6 +45,7 @@ export function migrate(p) {
   });
   out.constraints = Array.isArray(p.constraints) ? p.constraints : [];
   out.groups = p.groups && typeof p.groups === 'object' ? p.groups : {};
+  out.ucs = { ...base.ucs, ...(p.ucs || {}) };
   out.settings.levelHidden = { ...(out.settings.levelHidden || {}) };
   out.settings.levelLocked = { ...(out.settings.levelLocked || {}) };
   if (!LEVEL_IDS.includes(out.settings.activeLevel)) out.settings.activeLevel = 'belaege';
